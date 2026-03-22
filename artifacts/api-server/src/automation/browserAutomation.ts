@@ -26,16 +26,39 @@ async function humanScroll(page: Page): Promise<void> {
   await randomDelay(500, 1200);
 }
 
+function findSystemChromium(): string | undefined {
+  const { execSync } = require("child_process");
+  const { existsSync } = require("fs");
+  try {
+    const path = execSync("which chromium chromium-browser google-chrome 2>/dev/null | head -1", { encoding: "utf8" }).trim();
+    if (path && existsSync(path)) return path;
+  } catch {}
+  const fallbacks = [
+    "/nix/store/qa9cnw4v5xkxyip6mb9kxqfq1z4x2dx1-chromium-138.0.7204.100/bin/chromium",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+  ];
+  for (const p of fallbacks) {
+    if (existsSync(p)) return p;
+  }
+  return undefined;
+}
+
 export async function getBrowser(): Promise<Browser> {
   if (!browser || !browser.isConnected()) {
+    const executablePath = findSystemChromium();
+    logger.info({ executablePath: executablePath || "playwright-bundled" }, "Launching browser");
     browser = await chromium.launch({
       headless: true,
+      executablePath,
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
         "--disable-accelerated-2d-canvas",
         "--disable-gpu",
+        "--disable-software-rasterizer",
         "--window-size=1920,1080",
         "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       ],
