@@ -1,0 +1,18 @@
+packages:
+  "framer-motion": "For smooth page transitions and micro-interactions"
+  "recharts": "For the 30-day stats visualization"
+  "date-fns": "For formatting log timestamps elegantly"
+  "clsx": "Utility for constructing className strings conditionally"
+  "tailwind-merge": "Utility to safely merge Tailwind classes"
+  "@hookform/resolvers": "Zod validation resolver for forms"
+  "react-hook-form": "For robust form state management"
+  "lucide-react": "For beautiful consistent icons"
+
+images:
+  - path: "artifacts/dashboard/public/images/tech-bg.png"
+    description: "Subtle dark abstract tech background with very faint glowing blue and purple data grid lines, almost black, highly professional and minimal, suitable for a dashboard background"
+    aspect_ratio: "16:9"
+
+notes:
+  - Expects hooks to be imported from @workspace/api-client-react
+  - Force dark mode theme across the entire application for the "tech dashboard" aesthetic
