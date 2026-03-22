@@ -2,7 +2,7 @@
 
 ## Overview
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+pnpm workspace monorepo using TypeScript. X (Twitter) Founder Acquisition Engine — a fully automated backend system that logs in to X, searches relevant tweets from SaaS founders/builders, filters by high intent, generates contextual replies, and auto-posts them with human-like behavior.
 
 ## Stack
 
@@ -15,82 +15,85 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 - **Validation**: Zod (`zod/v4`), `drizzle-zod`
 - **API codegen**: Orval (from OpenAPI spec)
 - **Build**: esbuild (CJS bundle)
+- **Browser automation**: Playwright (headless Chromium)
 
 ## Structure
 
 ```text
 artifacts-monorepo/
 ├── artifacts/              # Deployable applications
-│   └── api-server/         # Express API server
+│   └── api-server/         # Express API server + automation engine
+│       └── src/automation/ # Core automation modules
+│           ├── automationEngine.ts   # Main loop, scheduling, orchestration
+│           ├── browserAutomation.ts  # Playwright: login, search, post reply
+│           ├── sessionManager.ts     # Encrypted credential & cookie storage
+│           ├── tweetFilter.ts        # Smart filtering & ranking of tweets
+│           └── replyGenerator.ts     # Context-aware reply template engine
 ├── lib/                    # Shared libraries
 │   ├── api-spec/           # OpenAPI spec + Orval codegen config
 │   ├── api-client-react/   # Generated React Query hooks
 │   ├── api-zod/            # Generated Zod schemas from OpenAPI
 │   └── db/                 # Drizzle ORM schema + DB connection
-├── scripts/                # Utility scripts (single workspace package)
-│   └── src/                # Individual .ts scripts, run via `pnpm --filter @workspace/scripts run <script>`
-├── pnpm-workspace.yaml     # pnpm workspace (artifacts/*, lib/*, lib/integrations/*, scripts)
-├── tsconfig.base.json      # Shared TS options (composite, bundler resolution, es2022)
-├── tsconfig.json           # Root TS project references
-└── package.json            # Root package with hoisted devDeps
+│       └── src/schema/
+│           └── automation.ts  # x_sessions, automation_config, reply_logs, daily_stats
+├── scripts/                # Utility scripts
+├── pnpm-workspace.yaml
+├── tsconfig.base.json
+├── tsconfig.json
+└── package.json
 ```
+
+## Automation Engine API
+
+All endpoints under `/api/automation/`:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/credentials` | Save X email/password (encrypted), triggers login |
+| GET | `/session` | Check session status |
+| POST | `/start` | Start automation engine |
+| POST | `/stop` | Stop automation engine |
+| GET | `/status` | Engine status + today's stats |
+| GET | `/config` | Get config (limits, delays, search queries) |
+| PUT | `/config` | Update config |
+| GET | `/logs` | View reply logs |
+| GET | `/stats` | View 30-day daily stats |
+
+## Database Tables
+
+- `x_sessions` — encrypted credentials, session cookies (one-time login)
+- `automation_config` — daily limits, delay ranges, search queries
+- `reply_logs` — every reply attempt with status (posted/failed)
+- `daily_stats` — per-day count of replies, scanned tweets, errors
+
+## Automation Flow
+
+1. `POST /api/automation/credentials` — enter X email + password once
+2. System logs in via headless browser, saves session cookies
+3. `POST /api/automation/start` — begins the background loop:
+   - Picks a search query randomly from configured list
+   - Searches X for relevant tweets (headless browser)
+   - Filters by SaaS/founder/high-intent keywords, excludes memes/viral/noise
+   - Ranks by relevance score
+   - Generates context-aware reply from templates
+   - Posts reply with human-like typing and scrolling
+   - Waits 10–25 minutes (random) before next cycle
+   - 20% chance of random extra break (5–15 min) to mimic human behavior
+   - Respects daily reply limit (default: 30/day)
+4. All actions logged to DB, viewable via `/api/automation/logs`
 
 ## TypeScript & Composite Projects
 
-Every package extends `tsconfig.base.json` which sets `composite: true`. The root `tsconfig.json` lists all packages as project references. This means:
+Every package extends `tsconfig.base.json` which sets `composite: true`. The root `tsconfig.json` lists all packages as project references.
 
-- **Always typecheck from the root** — run `pnpm run typecheck` (which runs `tsc --build --emitDeclarationOnly`). This builds the full dependency graph so that cross-package imports resolve correctly. Running `tsc` inside a single package will fail if its dependencies haven't been built yet.
-- **`emitDeclarationOnly`** — we only emit `.d.ts` files during typecheck; actual JS bundling is handled by esbuild/tsx/vite...etc, not `tsc`.
-- **Project references** — when package A depends on package B, A's `tsconfig.json` must list B in its `references` array. `tsc --build` uses this to determine build order and skip up-to-date packages.
+- **Always typecheck from the root** — run `pnpm run typecheck`
+- **`emitDeclarationOnly`** — we only emit `.d.ts` files during typecheck
+- **Project references** — when package A depends on package B, A's `tsconfig.json` must list B in its `references` array
 
 ## Root Scripts
 
-- `pnpm run build` — runs `typecheck` first, then recursively runs `build` in all packages that define it
-- `pnpm run typecheck` — runs `tsc --build --emitDeclarationOnly` using project references
-
-## Packages
-
-### `artifacts/api-server` (`@workspace/api-server`)
-
-Express 5 API server. Routes live in `src/routes/` and use `@workspace/api-zod` for request and response validation and `@workspace/db` for persistence.
-
-- Entry: `src/index.ts` — reads `PORT`, starts Express
-- App setup: `src/app.ts` — mounts CORS, JSON/urlencoded parsing, routes at `/api`
-- Routes: `src/routes/index.ts` mounts sub-routers; `src/routes/health.ts` exposes `GET /health` (full path: `/api/health`)
-- Depends on: `@workspace/db`, `@workspace/api-zod`
-- `pnpm --filter @workspace/api-server run dev` — run the dev server
-- `pnpm --filter @workspace/api-server run build` — production esbuild bundle (`dist/index.cjs`)
-- Build bundles an allowlist of deps (express, cors, pg, drizzle-orm, zod, etc.) and externalizes the rest
-
-### `lib/db` (`@workspace/db`)
-
-Database layer using Drizzle ORM with PostgreSQL. Exports a Drizzle client instance and schema models.
-
-- `src/index.ts` — creates a `Pool` + Drizzle instance, exports schema
-- `src/schema/index.ts` — barrel re-export of all models
-- `src/schema/<modelname>.ts` — table definitions with `drizzle-zod` insert schemas (no models definitions exist right now)
-- `drizzle.config.ts` — Drizzle Kit config (requires `DATABASE_URL`, automatically provided by Replit)
-- Exports: `.` (pool, db, schema), `./schema` (schema only)
-
-Production migrations are handled by Replit when publishing. In development, we just use `pnpm --filter @workspace/db run push`, and we fallback to `pnpm --filter @workspace/db run push-force`.
-
-### `lib/api-spec` (`@workspace/api-spec`)
-
-Owns the OpenAPI 3.1 spec (`openapi.yaml`) and the Orval config (`orval.config.ts`). Running codegen produces output into two sibling packages:
-
-1. `lib/api-client-react/src/generated/` — React Query hooks + fetch client
-2. `lib/api-zod/src/generated/` — Zod schemas
-
-Run codegen: `pnpm --filter @workspace/api-spec run codegen`
-
-### `lib/api-zod` (`@workspace/api-zod`)
-
-Generated Zod schemas from the OpenAPI spec (e.g. `HealthCheckResponse`). Used by `api-server` for response validation.
-
-### `lib/api-client-react` (`@workspace/api-client-react`)
-
-Generated React Query hooks and fetch client from the OpenAPI spec (e.g. `useHealthCheck`, `healthCheck`).
-
-### `scripts` (`@workspace/scripts`)
-
-Utility scripts package. Each script is a `.ts` file in `src/` with a corresponding npm script in `package.json`. Run scripts via `pnpm --filter @workspace/scripts run <script>`. Scripts can import any workspace package (e.g., `@workspace/db`) by adding it as a dependency in `scripts/package.json`.
+- `pnpm run build` — runs `typecheck` first, then recursively runs `build` in all packages
+- `pnpm run typecheck` — runs `tsc --build --emitDeclarationOnly`
+- `pnpm --filter @workspace/api-server run dev` — dev server
+- `pnpm --filter @workspace/db run push` — push DB schema changes
+- `pnpm --filter @workspace/api-spec run codegen` — regenerate API client code

@@ -1,0 +1,174 @@
+import { Router, type IRouter } from "express";
+import { db } from "@workspace/db";
+import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable } from "@workspace/db/schema";
+import { eq, desc } from "drizzle-orm";
+import { saveCredentials } from "../automation/sessionManager";
+import { loginToX, closeBrowser } from "../automation/browserAutomation";
+import { startEngine, stopEngine, getEngineStatus } from "../automation/automationEngine";
+import { z } from "zod";
+
+const router: IRouter = Router();
+
+router.post("/credentials", async (req, res) => {
+  const schema = z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid credentials", details: parsed.error.issues });
+    return;
+  }
+
+  const { email, password } = parsed.data;
+
+  try {
+    await saveCredentials(email, password);
+    req.log.info({ email }, "Credentials saved, attempting login");
+
+    const success = await loginToX(email, password);
+    if (success) {
+      res.json({ success: true, message: "Credentials saved and session established" });
+    } else {
+      res.status(401).json({ success: false, message: "Credentials saved but login failed. Check your email/password." });
+    }
+  } catch (err) {
+    req.log.error({ err }, "Error saving credentials");
+    res.status(500).json({ error: "Failed to save credentials" });
+  }
+});
+
+router.get("/session", async (req, res) => {
+  try {
+    const sessions = await db.select({
+      email: xSessionTable.email,
+      sessionValid: xSessionTable.sessionValid,
+      lastLoginAt: xSessionTable.lastLoginAt,
+    }).from(xSessionTable).limit(1);
+
+    if (sessions.length === 0) {
+      res.json({ hasSession: false, message: "No credentials configured" });
+      return;
+    }
+
+    res.json({
+      hasSession: true,
+      email: sessions[0].email,
+      sessionValid: sessions[0].sessionValid,
+      lastLoginAt: sessions[0].lastLoginAt,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Error checking session");
+    res.status(500).json({ error: "Failed to check session" });
+  }
+});
+
+router.post("/start", async (req, res) => {
+  try {
+    const result = await startEngine();
+    res.json(result);
+  } catch (err) {
+    req.log.error({ err }, "Error starting engine");
+    res.status(500).json({ error: "Failed to start engine" });
+  }
+});
+
+router.post("/stop", async (req, res) => {
+  try {
+    const result = await stopEngine();
+    await closeBrowser();
+    res.json(result);
+  } catch (err) {
+    req.log.error({ err }, "Error stopping engine");
+    res.status(500).json({ error: "Failed to stop engine" });
+  }
+});
+
+router.get("/status", async (req, res) => {
+  try {
+    const status = getEngineStatus();
+    const config = await db.select().from(automationConfigTable).limit(1);
+    const today = new Date().toISOString().split("T")[0];
+    const todayStats = await db.select().from(dailyStatsTable).where(eq(dailyStatsTable.date, today)).limit(1);
+
+    res.json({
+      engineStatus: status,
+      config: config[0] || null,
+      todayStats: todayStats[0] || { repliesPosted: 0, tweetsScanned: 0, errorsCount: 0 },
+    });
+  } catch (err) {
+    req.log.error({ err }, "Error getting status");
+    res.status(500).json({ error: "Failed to get status" });
+  }
+});
+
+router.get("/config", async (req, res) => {
+  try {
+    const configs = await db.select().from(automationConfigTable).limit(1);
+    res.json(configs[0] || { message: "No config found" });
+  } catch (err) {
+    req.log.error({ err }, "Error getting config");
+    res.status(500).json({ error: "Failed to get config" });
+  }
+});
+
+router.put("/config", async (req, res) => {
+  const schema = z.object({
+    dailyReplyLimit: z.number().min(1).max(100).optional(),
+    minDelayMinutes: z.number().min(1).max(120).optional(),
+    maxDelayMinutes: z.number().min(1).max(180).optional(),
+    searchQueries: z.array(z.string()).min(1).optional(),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid config", details: parsed.error.issues });
+    return;
+  }
+
+  try {
+    const existing = await db.select().from(automationConfigTable).limit(1);
+
+    if (existing.length === 0) {
+      const inserted = await db
+        .insert(automationConfigTable)
+        .values({ ...parsed.data, isRunning: false })
+        .returning();
+      res.json(inserted[0]);
+    } else {
+      const updated = await db
+        .update(automationConfigTable)
+        .set({ ...parsed.data, updatedAt: new Date() })
+        .where(eq(automationConfigTable.id, existing[0].id))
+        .returning();
+      res.json(updated[0]);
+    }
+  } catch (err) {
+    req.log.error({ err }, "Error updating config");
+    res.status(500).json({ error: "Failed to update config" });
+  }
+});
+
+router.get("/logs", async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(String(req.query.limit) || "50"), 200);
+    const logs = await db.select().from(replyLogTable).orderBy(desc(replyLogTable.createdAt)).limit(limit);
+    res.json({ logs, total: logs.length });
+  } catch (err) {
+    req.log.error({ err }, "Error getting logs");
+    res.status(500).json({ error: "Failed to get logs" });
+  }
+});
+
+router.get("/stats", async (req, res) => {
+  try {
+    const stats = await db.select().from(dailyStatsTable).orderBy(desc(dailyStatsTable.date)).limit(30);
+    res.json({ stats });
+  } catch (err) {
+    req.log.error({ err }, "Error getting stats");
+    res.status(500).json({ error: "Failed to get stats" });
+  }
+});
+
+export default router;

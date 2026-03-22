@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: X Automation Engine API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: automation
+    description: X (Twitter) automation engine control
 paths:
   /healthz:
     get:
@@ -24,6 +26,147 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /automation/credentials:
+    post:
+      operationId: setCredentials
+      tags: [automation]
+      summary: Set X credentials (one-time setup)
+      description: Saves X email and password securely, then attempts to login and persist session cookies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CredentialsInput"
+      responses:
+        "200":
+          description: Credentials saved and session established
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "401":
+          description: Credentials saved but login failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+
+  /automation/session:
+    get:
+      operationId: getSession
+      tags: [automation]
+      summary: Check X session status
+      responses:
+        "200":
+          description: Session status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionStatus"
+
+  /automation/start:
+    post:
+      operationId: startAutomation
+      tags: [automation]
+      summary: Start the automation engine
+      responses:
+        "200":
+          description: Engine started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+
+  /automation/stop:
+    post:
+      operationId: stopAutomation
+      tags: [automation]
+      summary: Stop the automation engine
+      responses:
+        "200":
+          description: Engine stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+
+  /automation/status:
+    get:
+      operationId: getAutomationStatus
+      tags: [automation]
+      summary: Get engine status and today's stats
+      responses:
+        "200":
+          description: Engine status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EngineStatus"
+
+  /automation/config:
+    get:
+      operationId: getConfig
+      tags: [automation]
+      summary: Get automation config
+      responses:
+        "200":
+          description: Current config
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutomationConfig"
+    put:
+      operationId: updateConfig
+      tags: [automation]
+      summary: Update automation config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutomationConfigInput"
+      responses:
+        "200":
+          description: Updated config
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutomationConfig"
+
+  /automation/logs:
+    get:
+      operationId: getReplyLogs
+      tags: [automation]
+      summary: Get reply logs
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Reply logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReplyLogsResponse"
+
+  /automation/stats:
+    get:
+      operationId: getDailyStats
+      tags: [automation]
+      summary: Get daily stats (last 30 days)
+      responses:
+        "200":
+          description: Daily stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +177,161 @@ components:
       required:
         - status
 
+    CredentialsInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required:
+        - email
+        - password
+
+    ActionResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required:
+        - success
+        - message
+
+    SessionStatus:
+      type: object
+      properties:
+        hasSession:
+          type: boolean
+        email:
+          type: string
+        sessionValid:
+          type: boolean
+        lastLoginAt:
+          type: string
+          format: date-time
+        message:
+          type: string
+      required:
+        - hasSession
+
+    EngineStatus:
+      type: object
+      properties:
+        engineStatus:
+          type: string
+          enum: [idle, running, stopping, error]
+        config:
+          $ref: "#/components/schemas/AutomationConfig"
+        todayStats:
+          $ref: "#/components/schemas/DailyStat"
+      required:
+        - engineStatus
+        - todayStats
+
+    AutomationConfig:
+      type: object
+      properties:
+        id:
+          type: integer
+        dailyReplyLimit:
+          type: integer
+        minDelayMinutes:
+          type: integer
+        maxDelayMinutes:
+          type: integer
+        isRunning:
+          type: boolean
+        searchQueries:
+          type: array
+          items:
+            type: string
+
+    AutomationConfigInput:
+      type: object
+      properties:
+        dailyReplyLimit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        minDelayMinutes:
+          type: integer
+          minimum: 1
+          maximum: 120
+        maxDelayMinutes:
+          type: integer
+          minimum: 1
+          maximum: 180
+        searchQueries:
+          type: array
+          items:
+            type: string
+
+    ReplyLog:
+      type: object
+      properties:
+        id:
+          type: integer
+        tweetId:
+          type: string
+        tweetAuthor:
+          type: string
+        tweetContent:
+          type: string
+        replyContent:
+          type: string
+        status:
+          type: string
+          enum: [pending, posted, failed]
+        errorMessage:
+          type: string
+        postedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - tweetId
+        - tweetAuthor
+        - tweetContent
+        - replyContent
+        - status
+
+    ReplyLogsResponse:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReplyLog"
+        total:
+          type: integer
+      required:
+        - logs
+        - total
+
+    DailyStat:
+      type: object
+      properties:
+        date:
+          type: string
+        repliesPosted:
+          type: integer
+        tweetsScanned:
+          type: integer
+        errorsCount:
+          type: integer
+
+    StatsResponse:
+      type: object
+      properties:
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyStat"
+      required:
+        - stats

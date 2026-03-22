@@ -1,0 +1,59 @@
+import { pgTable, text, integer, boolean, timestamp, serial, jsonb } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod/v4";
+
+export const xSessionTable = pgTable("x_sessions", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  passwordEncrypted: text("password_encrypted").notNull(),
+  cookies: jsonb("cookies"),
+  sessionValid: boolean("session_valid").default(false),
+  lastLoginAt: timestamp("last_login_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const automationConfigTable = pgTable("automation_config", {
+  id: serial("id").primaryKey(),
+  dailyReplyLimit: integer("daily_reply_limit").default(30),
+  minDelayMinutes: integer("min_delay_minutes").default(10),
+  maxDelayMinutes: integer("max_delay_minutes").default(25),
+  isRunning: boolean("is_running").default(false),
+  searchQueries: jsonb("search_queries").default(["SaaS churn", "onboarding problem", "startup founder", "metrics drop", "user retention"]),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const replyLogTable = pgTable("reply_logs", {
+  id: serial("id").primaryKey(),
+  tweetId: text("tweet_id").notNull(),
+  tweetAuthor: text("tweet_author").notNull(),
+  tweetContent: text("tweet_content").notNull(),
+  replyContent: text("reply_content").notNull(),
+  status: text("status").notNull().default("pending"),
+  errorMessage: text("error_message"),
+  postedAt: timestamp("posted_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const dailyStatsTable = pgTable("daily_stats", {
+  id: serial("id").primaryKey(),
+  date: text("date").notNull().unique(),
+  repliesPosted: integer("replies_posted").default(0),
+  tweetsScanned: integer("tweets_scanned").default(0),
+  errorsCount: integer("errors_count").default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertXSessionSchema = createInsertSchema(xSessionTable).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertConfigSchema = createInsertSchema(automationConfigTable).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertReplyLogSchema = createInsertSchema(replyLogTable).omit({ id: true, createdAt: true });
+
+export type XSession = typeof xSessionTable.$inferSelect;
+export type InsertXSession = z.infer<typeof insertXSessionSchema>;
+export type AutomationConfig = typeof automationConfigTable.$inferSelect;
+export type InsertConfig = z.infer<typeof insertConfigSchema>;
+export type ReplyLog = typeof replyLogTable.$inferSelect;
+export type InsertReplyLog = z.infer<typeof insertReplyLogSchema>;
+export type DailyStats = typeof dailyStatsTable.$inferSelect;
