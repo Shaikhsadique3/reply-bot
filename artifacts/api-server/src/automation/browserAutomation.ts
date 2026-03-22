@@ -59,7 +59,7 @@ export async function getBrowser(): Promise<Browser> {
         "--disable-accelerated-2d-canvas",
         "--disable-gpu",
         "--disable-software-rasterizer",
-        "--window-size=1920,1080",
+        "--window-size=1280,900",
         "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       ],
     });
@@ -71,71 +71,123 @@ export async function getBrowser(): Promise<Browser> {
 export async function getContext(): Promise<BrowserContext> {
   if (!browserContext) {
     const b = await getBrowser();
-    const savedSession = await getSavedCookies();
-
     browserContext = await b.newContext({
-      viewport: { width: 1920, height: 1080 },
+      viewport: { width: 1280, height: 900 },
       userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       locale: "en-US",
       timezoneId: "America/New_York",
     });
-
-    if (savedSession?.cookies) {
-      await browserContext.addCookies(savedSession.cookies as never);
-      logger.info("Loaded saved session cookies");
-    }
   }
   return browserContext;
 }
 
 export async function closeBrowser(): Promise<void> {
   if (browserContext) {
-    await browserContext.close();
+    await browserContext.close().catch(() => {});
     browserContext = null;
   }
   if (browser) {
-    await browser.close();
+    await browser.close().catch(() => {});
     browser = null;
   }
   logger.info("Browser closed");
 }
 
 export async function loginToX(email: string, password: string): Promise<boolean> {
+  if (browserContext) {
+    await browserContext.close().catch(() => {});
+    browserContext = null;
+  }
+
   const context = await getContext();
   const page = await context.newPage();
 
   try {
     logger.info("Navigating to X login page");
-    await page.goto("https://x.com/i/flow/login", { waitUntil: "networkidle", timeout: 30000 });
-    await randomDelay(2000, 4000);
 
-    const emailInput = await page.waitForSelector('input[autocomplete="username"]', { timeout: 15000 });
-    await humanType(page, 'input[autocomplete="username"]', email);
-    await randomDelay(800, 1500);
+    // Use domcontentloaded — X never fully reaches networkidle
+    await page.goto("https://x.com/i/flow/login", {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
 
-    await page.keyboard.press("Enter");
-    await randomDelay(1500, 3000);
+    // Wait for the page to hydrate and render the email input
+    await randomDelay(3000, 5000);
 
-    const unusualActivity = await page.$('input[data-testid="ocfEnterTextTextInput"]');
-    if (unusualActivity) {
-      logger.warn("X is asking for unusual activity verification (username)");
-      await humanType(page, 'input[data-testid="ocfEnterTextTextInput"]', email.split("@")[0]);
-      await page.keyboard.press("Enter");
-      await randomDelay(1500, 3000);
+    // Try multiple selectors for the email/username field
+    const emailSelectors = [
+      'input[autocomplete="username"]',
+      'input[name="text"]',
+      'input[type="text"]',
+    ];
+    let emailSelector: string | null = null;
+    for (const sel of emailSelectors) {
+      const el = await page.$(sel);
+      if (el) { emailSelector = sel; break; }
     }
 
-    const passwordInput = await page.waitForSelector('input[name="password"]', { timeout: 15000 });
-    await humanType(page, 'input[name="password"]', password);
+    if (!emailSelector) {
+      logger.error("Could not find email input on X login page");
+      await page.close();
+      return false;
+    }
+
+    logger.info({ selector: emailSelector }, "Found email input, typing email");
+    await humanType(page, emailSelector, email);
     await randomDelay(800, 1500);
 
     await page.keyboard.press("Enter");
     await randomDelay(3000, 5000);
 
+    // Check for unusual activity / verify username step
+    const unusualActivity = await page.$('input[data-testid="ocfEnterTextTextInput"]');
+    if (unusualActivity) {
+      logger.warn("X is asking for unusual activity verification (username)");
+      await humanType(page, 'input[data-testid="ocfEnterTextTextInput"]', email.split("@")[0]);
+      await page.keyboard.press("Enter");
+      await randomDelay(3000, 5000);
+    }
+
+    // Wait for and find the password field
+    const passwordSelectors = ['input[name="password"]', 'input[type="password"]'];
+    let passwordSelector: string | null = null;
+    for (const sel of passwordSelectors) {
+      try {
+        await page.waitForSelector(sel, { timeout: 15000 });
+        passwordSelector = sel;
+        break;
+      } catch {}
+    }
+
+    if (!passwordSelector) {
+      const currentUrl = page.url();
+      logger.error({ url: currentUrl }, "Could not find password field");
+      await page.close();
+      return false;
+    }
+
+    logger.info("Found password input, typing password");
+    await humanType(page, passwordSelector, password);
+    await randomDelay(800, 1500);
+
+    await page.keyboard.press("Enter");
+
+    // Wait for redirect — X redirects to /home on success
+    await randomDelay(5000, 8000);
+
     const currentUrl = page.url();
-    if (currentUrl.includes("x.com/home") || currentUrl.includes("twitter.com/home")) {
+    logger.info({ url: currentUrl }, "URL after login attempt");
+
+    const isLoggedIn =
+      currentUrl.includes("x.com/home") ||
+      currentUrl.includes("twitter.com/home") ||
+      currentUrl.includes("x.com/i/") ||
+      (!currentUrl.includes("login") && !currentUrl.includes("flow") && currentUrl.includes("x.com"));
+
+    if (isLoggedIn) {
       const cookies = await context.cookies();
       await saveCookies(email, cookies as never);
-      logger.info("Login successful, session saved");
+      logger.info({ url: currentUrl }, "Login successful, session saved");
       await page.close();
       return true;
     } else {
@@ -145,7 +197,7 @@ export async function loginToX(email: string, password: string): Promise<boolean
     }
   } catch (err) {
     logger.error({ err }, "Login error");
-    await page.close();
+    await page.close().catch(() => {});
     return false;
   }
 }
@@ -154,15 +206,19 @@ export async function isSessionActive(): Promise<boolean> {
   const context = await getContext();
   const page = await context.newPage();
   try {
-    await page.goto("https://x.com/home", { waitUntil: "networkidle", timeout: 20000 });
-    await randomDelay(2000, 3000);
+    await page.goto("https://x.com/home", {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
+    await randomDelay(3000, 5000);
     const url = page.url();
-    const isActive = url.includes("/home") || url.includes("x.com/home");
+    const isActive = url.includes("/home") && !url.includes("login");
+    logger.info({ url, isActive }, "Session check result");
     await page.close();
     return isActive;
   } catch (err) {
     logger.error({ err }, "Session check error");
-    await page.close();
+    await page.close().catch(() => {});
     return false;
   }
 }
@@ -171,8 +227,9 @@ export async function ensureLoggedIn(): Promise<boolean> {
   const savedSession = await getSavedCookies();
 
   if (savedSession?.cookies) {
+    // Rebuild context with saved cookies
     if (browserContext) {
-      await browserContext.close();
+      await browserContext.close().catch(() => {});
       browserContext = null;
     }
     const context = await getContext();
@@ -183,20 +240,22 @@ export async function ensureLoggedIn(): Promise<boolean> {
       logger.info("Existing session is valid");
       return true;
     }
+
     logger.warn("Saved session expired, re-logging in");
     await invalidateSession(savedSession.email);
     if (browserContext) {
-      await browserContext.close();
+      await browserContext.close().catch(() => {});
       browserContext = null;
     }
   }
 
   const creds = await getCredentials();
   if (!creds) {
-    logger.error("No credentials found, cannot login");
+    logger.error("No credentials found — go to Account Setup to connect your X account");
     return false;
   }
 
+  logger.info({ email: creds.email }, "Attempting login with saved credentials");
   return await loginToX(creds.email, creds.password);
 }
 
@@ -209,16 +268,21 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
     const encodedQuery = encodeURIComponent(`${query} -filter:replies lang:en`);
     const searchUrl = `https://x.com/search?q=${encodedQuery}&src=typed_query&f=live`;
 
-    logger.info({ query, url: searchUrl }, "Searching tweets");
-    await page.goto(searchUrl, { waitUntil: "networkidle", timeout: 30000 });
-    await randomDelay(2000, 4000);
+    logger.info({ query }, "Searching tweets");
+    await page.goto(searchUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
 
+    // Wait for dynamic content to render
+    await randomDelay(4000, 6000);
     await humanScroll(page);
-    await randomDelay(1000, 2000);
+    await randomDelay(2000, 3000);
     await humanScroll(page);
-    await randomDelay(1000, 2000);
+    await randomDelay(1500, 2500);
 
     const tweetElements = await page.$$('[data-testid="tweet"]');
+    logger.info({ count: tweetElements.length }, "Found tweet elements");
 
     for (const el of tweetElements.slice(0, maxResults)) {
       try {
@@ -245,7 +309,7 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
     return tweets;
   } catch (err) {
     logger.error({ err, query }, "Error searching tweets");
-    await page.close();
+    await page.close().catch(() => {});
     return [];
   }
 }
@@ -256,11 +320,15 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
 
   try {
     logger.info({ tweetUrl }, "Opening tweet to reply");
-    await page.goto(tweetUrl, { waitUntil: "networkidle", timeout: 30000 });
-    await randomDelay(2000, 4000);
+    await page.goto(tweetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
 
+    // Wait for the tweet page to fully render
+    await randomDelay(3000, 5000);
     await humanScroll(page);
-    await randomDelay(800, 1500);
+    await randomDelay(1000, 2000);
 
     const replyButton = await page.$('[data-testid="reply"]');
     if (!replyButton) {
@@ -270,9 +338,9 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     }
 
     await replyButton.click();
-    await randomDelay(1000, 2000);
+    await randomDelay(1500, 2500);
 
-    const replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 10000 });
+    const replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 });
     if (!replyInput) {
       logger.warn({ tweetUrl }, "Reply input not found");
       await page.close();
@@ -287,7 +355,7 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
       await randomDelay(40, 160);
     }
 
-    await randomDelay(1000, 2500);
+    await randomDelay(1500, 3000);
 
     const submitButton = await page.$('[data-testid="tweetButton"]');
     if (!submitButton) {
@@ -297,14 +365,14 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     }
 
     await submitButton.click();
-    await randomDelay(2000, 4000);
+    await randomDelay(3000, 5000);
 
     logger.info({ tweetUrl }, "Reply posted successfully");
     await page.close();
     return true;
   } catch (err) {
     logger.error({ err, tweetUrl }, "Error posting reply");
-    await page.close();
+    await page.close().catch(() => {});
     return false;
   }
 }
