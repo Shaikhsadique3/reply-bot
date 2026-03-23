@@ -98,3 +98,52 @@ export async function hasValidSession(): Promise<boolean> {
   const sessions = await db.select().from(xSessionTable).where(eq(xSessionTable.sessionValid, true)).limit(1);
   return sessions.length > 0 && !!sessions[0].cookies;
 }
+
+export async function saveTokenManually(authToken: string): Promise<void> {
+  // Build a minimal Playwright-compatible cookie set from the auth_token
+  const cookies = [
+    {
+      name: "auth_token",
+      value: authToken,
+      domain: ".x.com",
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "None" as const,
+    },
+    {
+      name: "auth_token",
+      value: authToken,
+      domain: ".twitter.com",
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "None" as const,
+    },
+  ];
+
+  const existing = await db.select().from(xSessionTable).limit(1);
+
+  if (existing.length > 0) {
+    await db
+      .update(xSessionTable)
+      .set({
+        cookies: cookies as never,
+        sessionValid: true,
+        lastLoginAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(xSessionTable.email, existing[0].email));
+    logger.info({ email: existing[0].email }, "Manual auth_token saved — session marked valid");
+  } else {
+    // No account row yet — create a placeholder
+    await db.insert(xSessionTable).values({
+      email: "manual-token@x.com",
+      passwordEncrypted: "manual",
+      sessionValid: true,
+      cookies: cookies as never,
+      lastLoginAt: new Date(),
+    });
+    logger.info("Manual auth_token saved with placeholder account row");
+  }
+}

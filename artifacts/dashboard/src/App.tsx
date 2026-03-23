@@ -25,13 +25,15 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
   const [location, setLocation] = useLocation();
   const { data: session, isLoading } = useGetSession();
 
+  const isConnected = session?.hasSession && (session as any)?.sessionValid;
+
   useEffect(() => {
-    if (!isLoading && session && !session.hasSession && location !== "/setup") {
+    if (!isLoading && session && !isConnected && location !== "/setup") {
       setLocation("/setup");
-    } else if (!isLoading && session && session.hasSession && location === "/setup") {
+    } else if (!isLoading && isConnected && location === "/setup") {
       setLocation("/");
     }
-  }, [session, isLoading, location, setLocation]);
+  }, [session, isLoading, location, setLocation, isConnected]);
 
   if (isLoading) {
     return (
@@ -43,8 +45,8 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
   }
 
   // Prevent flash of content during redirect
-  if (!session?.hasSession && location !== "/setup") return null;
-  if (session?.hasSession && location === "/setup") return null;
+  if (!isConnected && location !== "/setup") return null;
+  if (isConnected && location === "/setup") return null;
 
   return (
     <Layout>

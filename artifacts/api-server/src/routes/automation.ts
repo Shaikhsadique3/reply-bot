@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { saveCredentials } from "../automation/sessionManager";
+import { saveCredentials, saveTokenManually } from "../automation/sessionManager";
 import { loginToX, closeBrowser } from "../automation/browserAutomation";
 import { startEngine, stopEngine, getEngineStatus } from "../automation/automationEngine";
 import { z } from "zod";
@@ -61,6 +61,26 @@ router.get("/session", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Error checking session");
     res.status(500).json({ error: "Failed to check session" });
+  }
+});
+
+router.post("/import-token", async (req, res) => {
+  const schema = z.object({
+    authToken: z.string().min(10, "auth_token is too short"),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid token", details: parsed.error.issues });
+    return;
+  }
+
+  try {
+    await saveTokenManually(parsed.data.authToken);
+    res.json({ success: true, message: "Session token saved. Engine can now start." });
+  } catch (err) {
+    req.log.error({ err }, "Error saving manual token");
+    res.status(500).json({ error: "Failed to save token" });
   }
 });
 
