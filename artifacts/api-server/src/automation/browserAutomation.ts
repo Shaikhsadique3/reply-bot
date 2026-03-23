@@ -45,6 +45,19 @@ function findSystemChromium(): string | undefined {
   return undefined;
 }
 
+// Stealth script — hides the headless browser from X.com's bot detection
+const STEALTH_SCRIPT = `
+  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+  Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+  window.chrome = { runtime: {} };
+  const originalQuery = window.navigator.permissions.query;
+  window.navigator.permissions.query = (parameters) =>
+    parameters.name === 'notifications'
+      ? Promise.resolve({ state: Notification.permission })
+      : originalQuery(parameters);
+`;
+
 export async function getBrowser(): Promise<Browser> {
   if (!browser || !browser.isConnected()) {
     const executablePath = findSystemChromium();
@@ -59,8 +72,8 @@ export async function getBrowser(): Promise<Browser> {
         "--disable-accelerated-2d-canvas",
         "--disable-gpu",
         "--disable-software-rasterizer",
+        "--disable-blink-features=AutomationControlled",
         "--window-size=1280,900",
-        "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       ],
     });
     logger.info("Browser launched");
@@ -76,7 +89,12 @@ export async function getContext(): Promise<BrowserContext> {
       userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       locale: "en-US",
       timezoneId: "America/New_York",
+      extraHTTPHeaders: {
+        "Accept-Language": "en-US,en;q=0.9",
+      },
     });
+    // Inject stealth script on every new page to hide automation signals
+    await browserContext.addInitScript(STEALTH_SCRIPT);
   }
   return browserContext;
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -45,19 +45,29 @@ export default function Setup() {
   const [errorMsg, setErrorMsg] = useState("");
   const [tokenError, setTokenError] = useState("");
 
-  const { refetch: refetchSession } = useGetSession();
+  const { data: session, refetch: refetchSession } = useGetSession();
   const setCredentials = useSetCredentials();
   const importToken = useImportToken();
 
+  const savedEmail = (session as any)?.email && (session as any).email !== "manual-token@x.com"
+    ? (session as any).email : "";
+
   const form = useForm<SetupFormValues>({
     resolver: zodResolver(setupSchema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: savedEmail, password: "" },
   });
 
   const tokenForm = useForm<TokenFormValues>({
     resolver: zodResolver(tokenSchema),
     defaultValues: { authToken: "" },
   });
+
+  // Pre-fill email when session data loads
+  useEffect(() => {
+    if (savedEmail && !form.getValues("email")) {
+      form.setValue("email", savedEmail);
+    }
+  }, [savedEmail]);
 
   const onSubmit = async (data: SetupFormValues) => {
     setSetupStep("authenticating");
@@ -228,7 +238,13 @@ export default function Setup() {
                     <Alert variant="destructive" className="bg-destructive/10 border-destructive/20 text-destructive">
                       <AlertCircle className="h-4 w-4" />
                       <AlertTitle>Authentication Failed</AlertTitle>
-                      <AlertDescription>{errorMsg}</AlertDescription>
+                      <AlertDescription>
+                        {errorMsg}
+                        <br />
+                        <span className="text-xs opacity-80 mt-1 block">
+                          Tip: If auto-login keeps failing, switch to the <strong>Paste Token</strong> tab — it always works.
+                        </span>
+                      </AlertDescription>
                     </Alert>
                   )}
 
