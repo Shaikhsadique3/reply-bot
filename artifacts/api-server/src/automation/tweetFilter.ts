@@ -6,129 +6,85 @@ export interface Tweet {
 }
 
 const HIGH_INTENT_KEYWORDS = [
-  "churn",
-  "onboarding",
-  "metrics drop",
-  "retention",
-  "conversion",
-  "user drop",
-  "struggling with",
-  "how do you handle",
-  "any advice",
-  "anyone else facing",
-  "frustrated with",
-  "help with",
-  "problem with",
-  "failing at",
-  "can't figure out",
-  "losing users",
-  "revenue dropped",
-  "growth stalled",
-  "activation rate",
-  "feature request",
-  "MRR",
-  "ARR",
-  "product market fit",
-  "PMF",
-  "B2B",
-  "SaaS",
-  "startup",
-  "founder",
-  "building",
-  "launching",
-  "side project",
-  "indie hacker",
-  "bootstrapped",
-  "paying customers",
-  "early adopters",
-  "product feedback",
-];
-
-const EXCLUDE_KEYWORDS = [
-  "meme",
-  "lol",
-  "lmao",
-  "😂",
-  "🤣",
-  "viral",
-  "follow me",
-  "subscribe",
-  "giveaway",
-  "contest",
-  "retweet to win",
-  "crypto",
-  "nft",
-  "airdrop",
-  "pump",
-  "moon",
-  "bet",
-  "gamble",
-  "politics",
-  "election",
-  "breaking news",
-  "celebrity",
-  "sports score",
+  // Pain keywords
+  "churn", "churning", "losing users", "cancel", "cancellation",
+  "struggling with", "frustrated with", "help with", "problem with",
+  "can't figure out", "how do you handle", "any advice", "anyone else facing",
+  "failing at", "stuck on", "what am i missing", "open to feedback",
+  // Growth metrics
+  "metrics drop", "revenue dropped", "growth stalled", "conversion rate",
+  "activation rate", "retention", "MRR", "ARR", "revenue", "paid users",
+  "paying customers", "growth", "traction",
+  // Startup moments
+  "launched", "launching", "just shipped", "we built", "just released",
+  "first paying customer", "first 100 users", "reached $", "hit $",
+  "product market fit", "PMF", "early adopters", "beta",
+  // Questions that signal engagement
+  "how do you", "how does", "what's your", "what is your", "should i",
+  "advice on", "thoughts on", "anyone tried", "best way to",
 ];
 
 const SAAS_FOUNDER_INDICATORS = [
-  "saas",
-  "software",
-  "product",
-  "startup",
-  "founder",
-  "ceo",
-  "co-founder",
-  "building",
-  "shipped",
-  "launched",
-  "users",
-  "customers",
-  "revenue",
-  "mrr",
-  "arr",
-  "growth",
-  "b2b",
-  "indie hacker",
-  "bootstrapped",
-  "series a",
-  "seed round",
+  "saas", "software", "product", "startup", "founder", "ceo",
+  "co-founder", "cofounder", "building", "shipped", "launched",
+  "users", "customers", "b2b", "indie hacker", "indiehacker",
+  "bootstrapped", "series a", "seed round", "self-funded",
+  "open source", "side project", "my product", "my app", "my tool",
+  "our product", "our app", "we built", "i built", "we're building",
+];
+
+const EXCLUDE_KEYWORDS = [
+  "meme", "lol", "lmao", "😂", "🤣", "viral",
+  "follow me", "follow back", "subscribe", "giveaway", "contest",
+  "retweet to win", "rt to win", "crypto", "nft", "airdrop",
+  "pump", "moon", "bet", "gamble", "politics", "election",
+  "breaking news", "celebrity", "sports score", "breaking:",
+  "i'm selling", "dm for price", "link in bio",
 ];
 
 export function isTweetRelevant(tweet: Tweet): boolean {
   const content = tweet.content.toLowerCase();
 
+  // Hard exclude
   for (const exclude of EXCLUDE_KEYWORDS) {
-    if (content.includes(exclude.toLowerCase())) {
-      return false;
-    }
+    if (content.includes(exclude.toLowerCase())) return false;
   }
+
+  // Too short to be meaningful
+  if (content.length < 40) return false;
 
   const hasHighIntent = HIGH_INTENT_KEYWORDS.some((kw) => content.includes(kw.toLowerCase()));
   const hasSaasContext = SAAS_FOUNDER_INDICATORS.some((kw) => content.includes(kw.toLowerCase()));
 
-  if (!hasHighIntent && !hasSaasContext) {
-    return false;
-  }
-
-  if (content.length < 30) {
-    return false;
-  }
-
-  return true;
+  // Pass if it has either signal
+  return hasHighIntent || hasSaasContext;
 }
 
 export function scoreTweet(tweet: Tweet): number {
   const content = tweet.content.toLowerCase();
   let score = 0;
 
+  // High-intent words are worth more
   for (const kw of HIGH_INTENT_KEYWORDS) {
-    if (content.includes(kw.toLowerCase())) score += 2;
+    if (content.includes(kw.toLowerCase())) score += 3;
   }
+
+  // SaaS context words
   for (const kw of SAAS_FOUNDER_INDICATORS) {
     if (content.includes(kw.toLowerCase())) score += 1;
   }
 
-  if (content.includes("?")) score += 1;
+  // Questions get bonus — they invite engagement
+  if (content.includes("?")) score += 2;
+
+  // Tweets with numbers/metrics tend to be more substantive
+  if (/\d+%|\$\d+|\d+k|\d+ users|\d+ customers/i.test(content)) score += 3;
+
+  // Pain words double bonus
+  const painWords = ["struggling", "frustrated", "stuck", "help", "advice", "problem", "issue", "failing"];
+  for (const pw of painWords) {
+    if (content.includes(pw)) score += 2;
+  }
 
   return score;
 }

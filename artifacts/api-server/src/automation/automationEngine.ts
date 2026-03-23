@@ -44,11 +44,22 @@ async function getConfig() {
     const inserted = await db
       .insert(automationConfigTable)
       .values({
-        dailyReplyLimit: 30,
-        minDelayMinutes: 10,
-        maxDelayMinutes: 25,
+        dailyReplyLimit: 40,
+        minDelayMinutes: 8,
+        maxDelayMinutes: 20,
         isRunning: false,
-        searchQueries: ["SaaS churn", "onboarding problem", "startup founder struggling", "metrics drop saas", "user retention problem"],
+        searchQueries: [
+          "struggling with churn saas",
+          "founder onboarding problem",
+          "startup growth stalled",
+          "SaaS retention issue",
+          "losing users after signup",
+          "product market fit founder",
+          "bootstrapped saas mrr",
+          "b2b startup fundraising",
+          "indie hacker revenue growth",
+          "startup activation problem",
+        ],
       })
       .returning();
     return inserted[0];
@@ -69,12 +80,24 @@ async function randomDelayMinutes(minMinutes: number, maxMinutes: number): Promi
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// How many tweets to reply to per cycle (balanced for natural behaviour)
+const REPLIES_PER_CYCLE = 3;
+
+// Short human-like delay between replies within a cycle (30–90 seconds)
+async function intraCycleDelay(): Promise<void> {
+  const ms = Math.floor(Math.random() * 60_000 + 30_000);
+  logger.info({ delaySeconds: Math.round(ms / 1000) }, "Pausing between replies");
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function runOneCycle() {
   const config = await getConfig();
 
   const todayCount = await getTodayRepliesCount();
-  if (todayCount >= (config.dailyReplyLimit || 30)) {
-    logger.info({ todayCount, limit: config.dailyReplyLimit }, "Daily reply limit reached, skipping cycle");
+  const dailyLimit = config.dailyReplyLimit || 40;
+
+  if (todayCount >= dailyLimit) {
+    logger.info({ todayCount, limit: dailyLimit }, "Daily reply limit reached, skipping cycle");
     return;
   }
 
@@ -85,60 +108,82 @@ async function runOneCycle() {
     return;
   }
 
-  const queries = (config.searchQueries as string[]) || ["SaaS startup problems", "founder churn"];
-  const queryToRun = queries[Math.floor(Math.random() * queries.length)];
+  // Run 1–2 searches to get a wider pool of tweets
+  const queries = (config.searchQueries as string[]) || ["SaaS founder", "startup growth"];
+  const shuffled = [...queries].sort(() => Math.random() - 0.5);
+  const queriesToRun = shuffled.slice(0, 2);
 
-  logger.info({ query: queryToRun }, "Running automation cycle");
-  const rawTweets = await searchTweets(queryToRun, 25);
-
-  await incrementDailyStat("tweetsScanned");
-  for (let i = 0; i < rawTweets.length - 1; i++) {
-    await incrementDailyStat("tweetsScanned");
+  const allTweets: Tweet[] = [];
+  for (const q of queriesToRun) {
+    logger.info({ query: q }, "Searching tweets");
+    const tweets = await searchTweets(q, 25);
+    allTweets.push(...tweets);
   }
 
-  const filtered: Tweet[] = filterAndRankTweets(rawTweets).filter((t) => !repliedTweetIds.has(t.id));
+  // Count total scanned (deduplicated)
+  const uniqueScanned = new Map<string, Tweet>();
+  for (const t of allTweets) uniqueScanned.set(t.id, t);
+  const scanCount = uniqueScanned.size;
+  for (let i = 0; i < scanCount; i++) await incrementDailyStat("tweetsScanned");
+
+  // Filter, rank, and remove already-replied
+  const filtered: Tweet[] = filterAndRankTweets(Array.from(uniqueScanned.values()))
+    .filter((t) => !repliedTweetIds.has(t.id));
 
   if (filtered.length === 0) {
-    logger.info("No relevant tweets found in this cycle");
+    logger.info("No new relevant tweets found in this cycle");
     return;
   }
 
-  const tweet = filtered[0];
-  repliedTweetIds.add(tweet.id);
-
-  if (repliedTweetIds.size > 1000) {
+  // Trim memory set
+  if (repliedTweetIds.size > 2000) {
     const arr = Array.from(repliedTweetIds);
-    repliedTweetIds = new Set(arr.slice(-500));
+    repliedTweetIds = new Set(arr.slice(-1000));
   }
 
-  const reply = generateReplyWithContext(tweet);
+  // Reply to top N tweets this cycle (respecting daily limit)
+  const remaining = dailyLimit - (await getTodayRepliesCount());
+  const toReply = filtered.slice(0, Math.min(REPLIES_PER_CYCLE, remaining));
 
-  logger.info({ tweetId: tweet.id, author: tweet.author }, "Attempting to reply");
+  logger.info({ found: filtered.length, replyingTo: toReply.length }, "Cycle: replying to top tweets");
 
-  const success = await postReply(tweet.url, reply);
+  for (let i = 0; i < toReply.length; i++) {
+    const tweet = toReply[i];
+    repliedTweetIds.add(tweet.id);
 
-  if (success) {
-    await db.insert(replyLogTable).values({
-      tweetId: tweet.id,
-      tweetAuthor: tweet.author,
-      tweetContent: tweet.content.slice(0, 500),
-      replyContent: reply,
-      status: "posted",
-      postedAt: new Date(),
-    });
-    await incrementDailyStat("repliesPosted");
-    logger.info({ tweetId: tweet.id }, "Reply logged successfully");
-  } else {
-    await db.insert(replyLogTable).values({
-      tweetId: tweet.id,
-      tweetAuthor: tweet.author,
-      tweetContent: tweet.content.slice(0, 500),
-      replyContent: reply,
-      status: "failed",
-      errorMessage: "Post failed",
-    });
-    await incrementDailyStat("errorsCount");
-    logger.warn({ tweetId: tweet.id }, "Reply failed");
+    const reply = generateReplyWithContext(tweet);
+    logger.info({ tweetId: tweet.id, author: tweet.author }, "Attempting reply");
+
+    const success = await postReply(tweet.url, reply);
+
+    if (success) {
+      await db.insert(replyLogTable).values({
+        tweetId: tweet.id,
+        tweetAuthor: tweet.author,
+        tweetContent: tweet.content.slice(0, 500),
+        replyContent: reply,
+        status: "posted",
+        postedAt: new Date(),
+      });
+      await incrementDailyStat("repliesPosted");
+      logger.info({ tweetId: tweet.id }, "Reply posted ✓");
+    } else {
+      await db.insert(replyLogTable).values({
+        tweetId: tweet.id,
+        tweetAuthor: tweet.author,
+        tweetContent: tweet.content.slice(0, 500),
+        replyContent: reply,
+        status: "failed",
+        errorMessage: "Post failed",
+      });
+      await incrementDailyStat("errorsCount");
+      logger.warn({ tweetId: tweet.id }, "Reply failed");
+    }
+
+    // Short delay between replies within the same cycle (skip after last one)
+    if (i < toReply.length - 1 && engineStatus === "running") {
+      await intraCycleDelay();
+    }
   }
 }
 
