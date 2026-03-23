@@ -2,7 +2,7 @@ import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { logger } from "../lib/logger";
-import { ensureLoggedIn, searchTweets, postReply } from "./browserAutomation";
+import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply } from "./browserAutomation";
 import { filterAndRankTweets, Tweet } from "./tweetFilter";
 import { generateReplyWithContext } from "./replyGenerator";
 
@@ -83,6 +83,30 @@ async function randomDelayMinutes(minMinutes: number, maxMinutes: number): Promi
 // How many tweets to reply to per cycle (balanced for natural behaviour)
 const REPLIES_PER_CYCLE = 3;
 
+// Community hashtags to rotate through
+const COMMUNITY_HASHTAGS = [
+  "buildinpublic",
+  "indiehackers",
+  "startups",
+  "founders",
+  "saas",
+  "buildinpublic",   // doubled so it appears more often
+  "solofounder",
+  "bootstrapped",
+  "makerlog",
+  "sideproject",
+];
+
+let hashtagIndex = 0;
+function nextHashtag(): string {
+  const tag = COMMUNITY_HASHTAGS[hashtagIndex % COMMUNITY_HASHTAGS.length];
+  hashtagIndex++;
+  return tag;
+}
+
+// Cycle counter — used to decide which sources to use
+let cycleCount = 0;
+
 // Short human-like delay between replies within a cycle (30–90 seconds)
 async function intraCycleDelay(): Promise<void> {
   const ms = Math.floor(Math.random() * 60_000 + 30_000);
@@ -108,16 +132,35 @@ async function runOneCycle() {
     return;
   }
 
-  // Run 1–2 searches to get a wider pool of tweets
-  const queries = (config.searchQueries as string[]) || ["SaaS founder", "startup growth"];
-  const shuffled = [...queries].sort(() => Math.random() - 0.5);
-  const queriesToRun = shuffled.slice(0, 2);
+  cycleCount++;
 
   const allTweets: Tweet[] = [];
+  const queries = (config.searchQueries as string[]) || ["SaaS founder", "startup growth"];
+
+  // === SOURCE 1: Home feed (every cycle) ===
+  logger.info("Collecting from home feed");
+  const feedTweets = await scrapeHomeFeed(35);
+  allTweets.push(...feedTweets);
+
+  // === SOURCE 2: Community hashtag (every cycle, rotating) ===
+  const hashtag = nextHashtag();
+  logger.info({ hashtag }, "Collecting from hashtag");
+  const hashtagTweets = await scrapeHashtag(hashtag, 30);
+  allTweets.push(...hashtagTweets);
+
+  // === SOURCE 3: Keyword search (every cycle, 2 random queries) ===
+  const shuffled = [...queries].sort(() => Math.random() - 0.5);
+  const queriesToRun = shuffled.slice(0, 2);
   for (const q of queriesToRun) {
-    logger.info({ query: q }, "Searching tweets");
-    const tweets = await searchTweets(q, 25);
+    logger.info({ query: q }, "Keyword search");
+    const tweets = await searchTweets(q, 20);
     allTweets.push(...tweets);
+  }
+
+  // === SOURCE 4: Build in public deep search (every other cycle) ===
+  if (cycleCount % 2 === 0) {
+    const bipTweets = await searchTweets("build in public startup", 20);
+    allTweets.push(...bipTweets);
   }
 
   // Count total scanned (deduplicated)

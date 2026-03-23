@@ -332,6 +332,104 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
   }
 }
 
+export async function scrapeHomeFeed(maxResults: number = 30): Promise<Tweet[]> {
+  const context = await getContext();
+  const page = await context.newPage();
+  const tweets: Tweet[] = [];
+
+  try {
+    logger.info("Scraping home feed");
+    await page.goto("https://x.com/home", {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
+
+    await randomDelay(4000, 6000);
+
+    // Scroll several times to load more tweets
+    for (let i = 0; i < 4; i++) {
+      await humanScroll(page);
+      await randomDelay(1500, 2500);
+    }
+
+    const tweetElements = await page.$$('[data-testid="tweet"]');
+    logger.info({ count: tweetElements.length }, "Home feed tweets found");
+
+    for (const el of tweetElements.slice(0, maxResults)) {
+      try {
+        const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
+        const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
+        const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+
+        const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
+        const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
+
+        if (tweetText && tweetText.length > 20 && tweetLink) {
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink });
+        }
+      } catch {}
+    }
+
+    logger.info({ found: tweets.length }, "Home feed scrape complete");
+    await page.close();
+    return tweets;
+  } catch (err) {
+    logger.error({ err }, "Error scraping home feed");
+    await page.close().catch(() => {});
+    return [];
+  }
+}
+
+export async function scrapeHashtag(hashtag: string, maxResults: number = 25): Promise<Tweet[]> {
+  // Use the search function with hashtag — no `-filter:replies` here so we catch community posts too
+  const context = await getContext();
+  const page = await context.newPage();
+  const tweets: Tweet[] = [];
+
+  try {
+    const encodedQuery = encodeURIComponent(`#${hashtag} lang:en`);
+    const searchUrl = `https://x.com/search?q=${encodedQuery}&src=typed_query&f=live`;
+
+    logger.info({ hashtag }, "Scraping hashtag");
+    await page.goto(searchUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
+
+    await randomDelay(4000, 6000);
+    await humanScroll(page);
+    await randomDelay(2000, 3000);
+    await humanScroll(page);
+    await randomDelay(1500, 2500);
+
+    const tweetElements = await page.$$('[data-testid="tweet"]');
+    logger.info({ hashtag, count: tweetElements.length }, "Hashtag tweets found");
+
+    for (const el of tweetElements.slice(0, maxResults)) {
+      try {
+        const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
+        const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
+        const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+
+        const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
+        const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
+
+        if (tweetText && tweetText.length > 20 && tweetLink) {
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink });
+        }
+      } catch {}
+    }
+
+    logger.info({ hashtag, found: tweets.length }, "Hashtag scrape complete");
+    await page.close();
+    return tweets;
+  } catch (err) {
+    logger.error({ err, hashtag }, "Error scraping hashtag");
+    await page.close().catch(() => {});
+    return [];
+  }
+}
+
 export async function postReply(tweetUrl: string, replyText: string): Promise<boolean> {
   const context = await getContext();
   const page = await context.newPage();
