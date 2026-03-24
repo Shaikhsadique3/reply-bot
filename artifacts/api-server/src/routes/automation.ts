@@ -138,6 +138,8 @@ router.put("/config", async (req, res) => {
     dailyReplyLimit: z.number().min(1).max(100).optional(),
     minDelayMinutes: z.number().min(1).max(120).optional(),
     maxDelayMinutes: z.number().min(1).max(180).optional(),
+    activeHoursStart: z.number().min(0).max(23).optional(),
+    activeHoursEnd: z.number().min(0).max(23).optional(),
     searchQueries: z.array(z.string()).min(1).optional(),
   });
 

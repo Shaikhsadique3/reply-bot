@@ -37,6 +37,8 @@ const configSchema = z.object({
   dailyReplyLimit: z.coerce.number().min(1).max(100),
   minDelayMinutes: z.coerce.number().min(1).max(120),
   maxDelayMinutes: z.coerce.number().min(1).max(180),
+  activeHoursStart: z.coerce.number().min(0).max(23),
+  activeHoursEnd: z.coerce.number().min(0).max(23),
   searchQueries: z.string().min(1, "At least one query is required"),
 });
 
@@ -85,9 +87,11 @@ export default function Dashboard() {
   const form = useForm<z.infer<typeof configSchema>>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      dailyReplyLimit: 30,
-      minDelayMinutes: 10,
-      maxDelayMinutes: 25,
+      dailyReplyLimit: 40,
+      minDelayMinutes: 8,
+      maxDelayMinutes: 20,
+      activeHoursStart: 0,
+      activeHoursEnd: 23,
       searchQueries: "SaaS churn\nstartup founder",
     }
   });
@@ -95,9 +99,11 @@ export default function Dashboard() {
   useEffect(() => {
     if (configData) {
       form.reset({
-        dailyReplyLimit: configData.dailyReplyLimit || 30,
-        minDelayMinutes: configData.minDelayMinutes || 10,
-        maxDelayMinutes: configData.maxDelayMinutes || 25,
+        dailyReplyLimit: configData.dailyReplyLimit || 40,
+        minDelayMinutes: configData.minDelayMinutes || 8,
+        maxDelayMinutes: configData.maxDelayMinutes || 20,
+        activeHoursStart: configData.activeHoursStart ?? 0,
+        activeHoursEnd: configData.activeHoursEnd ?? 23,
         searchQueries: (configData.searchQueries || []).join("\n"),
       });
     }
@@ -130,6 +136,8 @@ export default function Dashboard() {
           dailyReplyLimit: values.dailyReplyLimit,
           minDelayMinutes: values.minDelayMinutes,
           maxDelayMinutes: values.maxDelayMinutes,
+          activeHoursStart: values.activeHoursStart,
+          activeHoursEnd: values.activeHoursEnd,
           searchQueries: values.searchQueries.split("\n").map(s => s.trim()).filter(Boolean),
         }
       });
@@ -176,7 +184,7 @@ export default function Dashboard() {
               )}
             </h2>
             <p className="text-muted-foreground text-xs mt-0.5">
-              Active hours: 08:00–22:00 UTC · 72h author cooldown · {VIRAL_REPLY_THRESHOLD}+ replies triggers original post
+              Active hours: {String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–{String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 UTC · 72h author cooldown · {VIRAL_REPLY_THRESHOLD}+ replies triggers original post
             </p>
           </div>
         </div>
@@ -229,10 +237,25 @@ export default function Dashboard() {
                         <Input type="number" {...form.register("maxDelayMinutes")} />
                       </div>
                     </div>
+                    <div>
+                      <label className="text-sm font-medium mb-1.5 block">
+                        Active Hours (UTC) <span className="text-muted-foreground text-xs">— engine only runs in this window</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-[10px] text-muted-foreground mb-1 block">Start hour (0–23)</label>
+                          <Input type="number" min={0} max={23} {...form.register("activeHoursStart")} />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-muted-foreground mb-1 block">End hour (0–23)</label>
+                          <Input type="number" min={0} max={23} {...form.register("activeHoursEnd")} />
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground mt-1.5">Default 0–23 = always on. e.g. 8–22 = 8am to 10pm UTC only.</p>
+                    </div>
                     <div className="rounded-lg border border-border/50 bg-secondary/30 p-3 text-xs text-muted-foreground space-y-1">
                       <p className="font-medium text-foreground">Safety Rules (Always Active)</p>
                       <p>• Author cooldown: 72 hours between same-person replies</p>
-                      <p>• Active hours only: 08:00–22:00 UTC</p>
                       <p>• Max 2 original posts per day (viral triggers)</p>
                       <p>• Like-before-reply: 40% of the time</p>
                     </div>
@@ -365,7 +388,7 @@ export default function Dashboard() {
             {[
               { label: "Old post filter", desc: "Only tweets < 24h old", active: true },
               { label: "Author cooldown", desc: "72h between same author", active: true },
-              { label: "Active hours only", desc: "08:00–22:00 UTC", active: true },
+              { label: "Active hours only", desc: `${String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–${String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 UTC`, active: true },
               { label: "Like before reply", desc: "40% natural engagement", active: true },
               { label: "Viral detection", desc: `20+ replies → original post`, active: true },
               { label: "Reply-back", desc: "Responds to conversation replies", active: true },

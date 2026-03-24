@@ -45,9 +45,18 @@ function markAuthorReplied(author: string): void {
   }
 }
 
+let cachedActiveHoursStart: number = 0;
+let cachedActiveHoursEnd: number = 23;
+
 function isActiveHour(): boolean {
   const hour = new Date().getUTCHours();
-  return hour >= 8 && hour <= 22;
+  const start = cachedActiveHoursStart;
+  const end = cachedActiveHoursEnd;
+  if (start <= end) {
+    return hour >= start && hour <= end;
+  }
+  // overnight range e.g. 22–6
+  return hour >= start || hour <= end;
 }
 
 async function loadRepliedIdsFromDb(): Promise<void> {
@@ -101,6 +110,8 @@ async function getConfig() {
         dailyReplyLimit: 40,
         minDelayMinutes: 8,
         maxDelayMinutes: 20,
+        activeHoursStart: 0,
+        activeHoursEnd: 23,
         isRunning: false,
         searchQueries: [
           "struggling with churn saas",
@@ -169,12 +180,17 @@ async function intraCycleDelay(): Promise<void> {
 }
 
 async function runOneCycle() {
+  const config = await getConfig();
+  cachedActiveHoursStart = config.activeHoursStart ?? 0;
+  cachedActiveHoursEnd = config.activeHoursEnd ?? 23;
+
   if (!isActiveHour()) {
-    logger.info({ utcHour: new Date().getUTCHours() }, "Outside active hours (08:00–22:00 UTC), skipping cycle");
+    logger.info(
+      { utcHour: new Date().getUTCHours(), activeWindow: `${cachedActiveHoursStart}:00–${cachedActiveHoursEnd}:59 UTC` },
+      "Outside active hours, skipping cycle"
+    );
     return;
   }
-
-  const config = await getConfig();
 
   const todayCount = await getTodayRepliesCount();
   const dailyLimit = config.dailyReplyLimit || 40;

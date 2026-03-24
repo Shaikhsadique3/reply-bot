@@ -18,6 +18,8 @@ export const automationConfigTable = pgTable("automation_config", {
   dailyReplyLimit: integer("daily_reply_limit").default(30),
   minDelayMinutes: integer("min_delay_minutes").default(10),
   maxDelayMinutes: integer("max_delay_minutes").default(25),
+  activeHoursStart: integer("active_hours_start").default(0),
+  activeHoursEnd: integer("active_hours_end").default(23),
   isRunning: boolean("is_running").default(false),
   searchQueries: jsonb("search_queries").default(["SaaS churn", "onboarding problem", "startup founder", "metrics drop", "user retention"]),
   createdAt: timestamp("created_at").defaultNow(),
