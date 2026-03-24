@@ -308,6 +308,9 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
         const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
+        const replyAriaLabel = await el.$eval('[data-testid="reply"]', (node) => node.getAttribute("aria-label") || "").catch(() => "");
+        const replyMatch = replyAriaLabel.match(/(\d[\d,]*)/);
+        const replyCount = replyMatch ? parseInt(replyMatch[1].replace(/,/g, "")) : 0;
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
@@ -320,6 +323,7 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
             content: tweetText,
             url: tweetLink,
             timestamp,
+            replyCount,
           });
         }
       } catch {}
@@ -364,13 +368,16 @@ export async function scrapeHomeFeed(maxResults: number = 30): Promise<Tweet[]> 
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
         const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
+        const replyAriaLabel = await el.$eval('[data-testid="reply"]', (node) => node.getAttribute("aria-label") || "").catch(() => "");
+        const replyMatch = replyAriaLabel.match(/(\d[\d,]*)/);
+        const replyCount = replyMatch ? parseInt(replyMatch[1].replace(/,/g, "")) : 0;
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
         const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
 
         if (tweetText && tweetText.length > 20 && tweetLink) {
-          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp });
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp, replyCount });
         }
       } catch {}
     }
@@ -416,13 +423,16 @@ export async function scrapeHashtag(hashtag: string, maxResults: number = 25): P
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
         const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
+        const replyAriaLabel = await el.$eval('[data-testid="reply"]', (node) => node.getAttribute("aria-label") || "").catch(() => "");
+        const replyMatch = replyAriaLabel.match(/(\d[\d,]*)/);
+        const replyCount = replyMatch ? parseInt(replyMatch[1].replace(/,/g, "")) : 0;
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
         const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
 
         if (tweetText && tweetText.length > 20 && tweetLink) {
-          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp });
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp, replyCount });
         }
       } catch {}
     }
@@ -434,6 +444,56 @@ export async function scrapeHashtag(hashtag: string, maxResults: number = 25): P
     logger.error({ err, hashtag }, "Error scraping hashtag");
     await page.close().catch(() => {});
     return [];
+  }
+}
+
+export async function postTweet(content: string): Promise<boolean> {
+  const context = await getContext();
+  const page = await context.newPage();
+  try {
+    logger.info("Opening home to compose tweet");
+    await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 45000 });
+    await randomDelay(3000, 5000);
+
+    const composeBtn = await page.$('[data-testid="SideNav_NewTweet_Button"]');
+    if (composeBtn) {
+      await composeBtn.click();
+      await randomDelay(1500, 2500);
+    }
+
+    const textarea = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 });
+    if (!textarea) {
+      logger.warn("Could not find tweet compose textarea");
+      await page.close();
+      return false;
+    }
+
+    await textarea.click();
+    await randomDelay(300, 600);
+
+    for (const char of content) {
+      await page.keyboard.type(char);
+      await randomDelay(35, 130);
+    }
+
+    await randomDelay(2000, 4000);
+
+    const submitButton = await page.$('[data-testid="tweetButton"]');
+    if (!submitButton) {
+      logger.warn("Tweet submit button not found");
+      await page.close();
+      return false;
+    }
+
+    await submitButton.click();
+    await randomDelay(3000, 5000);
+    logger.info("Original tweet posted ✓");
+    await page.close();
+    return true;
+  } catch (err) {
+    logger.error({ err }, "Error posting original tweet");
+    await page.close().catch(() => {});
+    return false;
   }
 }
 

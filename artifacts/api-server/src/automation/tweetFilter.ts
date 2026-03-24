@@ -4,6 +4,7 @@ export interface Tweet {
   content: string;
   url: string;
   timestamp?: Date;
+  replyCount?: number;
 }
 
 export function estimateTweetAgeHours(tweet: Tweet): number {

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable } from "@workspace/db/schema";
+import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable, originalPostsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { saveCredentials, saveTokenManually } from "../automation/sessionManager";
 import { loginToX, closeBrowser } from "../automation/browserAutomation";
@@ -188,6 +188,17 @@ router.get("/stats", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Error getting stats");
     res.status(500).json({ error: "Failed to get stats" });
+  }
+});
+
+router.get("/posts", async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(String(req.query.limit) || "50"), 200);
+    const posts = await db.select().from(originalPostsTable).orderBy(desc(originalPostsTable.createdAt)).limit(limit);
+    res.json({ posts, total: posts.length });
+  } catch (err) {
+    req.log.error({ err }, "Error getting original posts");
+    res.status(500).json({ error: "Failed to get posts" });
   }
 });
 

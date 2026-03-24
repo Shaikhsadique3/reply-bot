@@ -1,21 +1,30 @@
 import { db } from "@workspace/db";
-import { automationConfigTable, replyLogTable, dailyStatsTable } from "@workspace/db/schema";
+import { automationConfigTable, replyLogTable, dailyStatsTable, originalPostsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { logger } from "../lib/logger";
-import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, likeTweet, scrapeNotifications } from "./browserAutomation";
+import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, postTweet, likeTweet, scrapeNotifications } from "./browserAutomation";
 import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
-import { generateReplyWithContext, generateConversationReply } from "./replyGenerator";
+import { generateReplyWithContext, generateConversationReply, generateViralPost } from "./replyGenerator";
 
 type EngineStatus = "idle" | "running" | "stopping" | "error";
 
 const MAX_TWEET_AGE_HOURS = 24;
 const AUTHOR_COOLDOWN_HOURS = 72;
+const VIRAL_REPLY_THRESHOLD = 20;
+const MAX_ORIGINAL_POSTS_PER_DAY = 2;
+const MIN_HOURS_BETWEEN_POSTS = 3;
 
 let engineStatus: EngineStatus = "idle";
 let engineLoopTimer: ReturnType<typeof setTimeout> | null = null;
 let repliedTweetIds: Set<string> = new Set();
 let notificationRepliedIds: Set<string> = new Set();
 let repliedAuthors: Map<string, number> = new Map();
+let viralTriggeredTweetIds: Set<string> = new Set();
+let lastOriginalPostTime: number = 0;
+let originalPostsTodayCount: number = 0;
+let originalPostsDate: string = "";
+
+let pendingViralTweets: Tweet[] = [];
 
 function isAuthorOnCooldown(author: string): boolean {
   const lastReplied = repliedAuthors.get(author);
@@ -238,6 +247,12 @@ async function runOneCycle() {
       return true;
     });
 
+  // Collect viral tweets for potential original post later
+  const viralCandidates = Array.from(uniqueScanned.values()).filter(
+    (t) => (t.replyCount || 0) >= VIRAL_REPLY_THRESHOLD && !viralTriggeredTweetIds.has(t.id)
+  );
+  pendingViralTweets.push(...viralCandidates);
+
   if (filtered.length === 0) {
     logger.info("No new relevant tweets found in this cycle");
     return;
@@ -298,6 +313,70 @@ async function runOneCycle() {
     if (i < toReply.length - 1 && engineStatus === "running") {
       await intraCycleDelay();
     }
+  }
+}
+
+async function checkViralAndPost(): Promise<void> {
+  if (!isActiveHour()) return;
+
+  const today = getTodayDate();
+  if (originalPostsDate !== today) {
+    originalPostsDate = today;
+    originalPostsTodayCount = 0;
+  }
+
+  if (originalPostsTodayCount >= MAX_ORIGINAL_POSTS_PER_DAY) {
+    logger.debug("Max original posts reached for today");
+    pendingViralTweets = [];
+    return;
+  }
+
+  const hoursSinceLastPost = (Date.now() - lastOriginalPostTime) / (1000 * 60 * 60);
+  if (lastOriginalPostTime > 0 && hoursSinceLastPost < MIN_HOURS_BETWEEN_POSTS) {
+    logger.debug({ hoursSinceLastPost: hoursSinceLastPost.toFixed(1) }, "Too soon since last original post");
+    return;
+  }
+
+  if (pendingViralTweets.length === 0) return;
+
+  const trigger = pendingViralTweets.shift()!;
+  pendingViralTweets = pendingViralTweets.filter((t) => !viralTriggeredTweetIds.has(t.id));
+  viralTriggeredTweetIds.add(trigger.id);
+
+  const content = generateViralPost(trigger.content);
+  logger.info({ triggerId: trigger.id, replyCount: trigger.replyCount }, "Posting original tweet based on viral conversation");
+
+  const jitterMs = Math.floor(Math.random() * 10 * 60 * 1000 + 5 * 60 * 1000);
+  await new Promise((res) => setTimeout(res, jitterMs));
+
+  if (engineStatus !== "running") return;
+
+  const success = await postTweet(content);
+
+  if (success) {
+    lastOriginalPostTime = Date.now();
+    originalPostsTodayCount++;
+    await db.insert(originalPostsTable).values({
+      content,
+      triggerTweetId: trigger.id,
+      triggerContext: trigger.content.slice(0, 300),
+      status: "posted",
+      postedAt: new Date(),
+    });
+    logger.info({ originalPostsTodayCount }, "Original post recorded ✓");
+  } else {
+    await db.insert(originalPostsTable).values({
+      content,
+      triggerTweetId: trigger.id,
+      triggerContext: trigger.content.slice(0, 300),
+      status: "failed",
+    });
+    logger.warn("Original post failed");
+  }
+
+  if (viralTriggeredTweetIds.size > 500) {
+    const arr = Array.from(viralTriggeredTweetIds);
+    viralTriggeredTweetIds = new Set(arr.slice(-250));
   }
 }
 
@@ -404,6 +483,14 @@ async function engineLoop() {
     await checkReplyBacks();
   } catch (err) {
     logger.error({ err }, "Reply-back check error");
+  }
+
+  if (engineStatus !== "running") return;
+
+  try {
+    await checkViralAndPost();
+  } catch (err) {
+    logger.error({ err }, "Viral post check error");
   }
 
   if (engineStatus !== "running") return;

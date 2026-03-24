@@ -46,6 +46,16 @@ export const dailyStatsTable = pgTable("daily_stats", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+export const originalPostsTable = pgTable("original_posts", {
+  id: serial("id").primaryKey(),
+  content: text("content").notNull(),
+  triggerTweetId: text("trigger_tweet_id"),
+  triggerContext: text("trigger_context"),
+  status: text("status").notNull().default("posted"),
+  postedAt: timestamp("posted_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const insertXSessionSchema = createInsertSchema(xSessionTable).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertConfigSchema = createInsertSchema(automationConfigTable).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertReplyLogSchema = createInsertSchema(replyLogTable).omit({ id: true, createdAt: true });
@@ -57,3 +67,4 @@ export type InsertConfig = z.infer<typeof insertConfigSchema>;
 export type ReplyLog = typeof replyLogTable.$inferSelect;
 export type InsertReplyLog = z.infer<typeof insertReplyLogSchema>;
 export type DailyStats = typeof dailyStatsTable.$inferSelect;
+export type OriginalPost = typeof originalPostsTable.$inferSelect;

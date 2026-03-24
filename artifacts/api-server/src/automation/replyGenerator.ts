@@ -94,6 +94,45 @@ export function generateReply(tweet: Tweet): string {
   return generateReplyWithContext(tweet);
 }
 
+const VIRAL_POST_TEMPLATES: Record<string, string[]> = {
+  churn: [
+    "Hot take: most SaaS churn is an onboarding failure, not a product failure.\n\nUsers who churn in week 1 never found their aha moment. Users who churn in month 3 never built the habit.\n\nFix onboarding → fix churn. It's almost always that simple.",
+    "The #1 thing I'd change about SaaS onboarding culture:\n\nStop teaching users your product. Start delivering their first result.\n\nUsers don't want to learn. They want outcomes. Every extra step before value = churn risk.",
+    "Unpopular opinion: a short onboarding with high activation beats a thorough onboarding with low completion every time.\n\nGet users to value in <5 minutes. Everything else is secondary.",
+  ],
+  retention: [
+    "The retention metric most SaaS founders ignore: Day 1 to Day 7 drop-off.\n\nIf users come back in the first week, they're 3x more likely to stick for 3 months.\n\nYour D7 retention rate is the best predictor of long-term success you have.",
+    "Something I tell every SaaS founder:\n\nInterview your power users more than your churned users.\n\nChurned users tell you what went wrong. Power users tell you what to build more of.",
+    "Retention rule of thumb:\n\n• D1 drop-off = value prop problem\n• D7 drop-off = onboarding problem\n• D30 drop-off = habit formation problem\n\nKnow which problem you're solving before you build anything.",
+  ],
+  growth: [
+    "The SaaS growth playbook that still works in 2024:\n\n1. Pick one ICP, nail them completely\n2. Get 10 customers to love you\n3. Document exactly what made them successful\n4. Replicate that for the next 100\n\nEverything else is noise.",
+    "Founders ask me: what's the fastest growth lever?\n\nEvery time, the answer is the same:\n\nTalk to your customers more.\n\nNot surveys. Not NPS. Actual 30-minute conversations. Weekly, forever.",
+    "Cold truth about B2B growth:\n\nYour best sales channel is a happy customer talking to their network.\n\nAre you systematically creating happy customers? Or are you adding more acquisition channels?",
+  ],
+  product: [
+    "The best product insight you'll ever get:\n\nWatch 5 users try to use your product without helping them.\n\nDon't explain. Don't guide. Just watch.\n\nYou'll see exactly what to fix in 45 minutes.",
+    "Feature requests are usually wrong. The problem behind them is almost always right.\n\nWhen a user asks for X, ask 'why do you want that?' three times.\n\nThe 3rd answer is the real problem worth solving.",
+    "Ruthless prioritization framework I use:\n\nWill this make users successful faster?\n\nIf yes → ship it.\nIf no → backlog.\n\nMost things go in the backlog. That's the point.",
+  ],
+  founder: [
+    "Thing no one tells first-time founders:\n\nYou'll spend years building the wrong thing with confidence.\n\nThat confidence is necessary. The sooner you add customer feedback loops, the sooner you correct course.",
+    "The unsexy truth about successful startups:\n\nThey talked to customers constantly, iterated based on what they learned, and shipped faster than anyone thought possible.\n\nNo magic. Just relentless iteration.",
+    "Founder mode is great. But customer mode is better.\n\nBook 2 customer calls this week. Listen more than you talk.\n\nYour product roadmap will write itself.",
+  ],
+  general: [
+    "Three things I'd tell every SaaS founder:\n\n1. Ship faster than you're comfortable with\n2. Talk to customers more than feels necessary\n3. Measure outcomes, not output\n\nEverything else is secondary.",
+    "The best startup advice I ever got:\n\n'Stop optimizing for the pitch. Start optimizing for the product.'\n\nInvestors can smell founders who are pitching instead of building.",
+    "Controversial SaaS opinion:\n\nMost founders should talk to 5 more customers before writing a single line of code.\n\nThe best features come from customer problems, not founder intuition.",
+  ],
+};
+
+export function generateViralPost(context?: string): string {
+  const category = context ? detectTweetCategory(context) : "general";
+  const templates = VIRAL_POST_TEMPLATES[category] || VIRAL_POST_TEMPLATES.general;
+  return pickRandom(templates);
+}
+
 const CONVERSATION_CONTINUATIONS = [
   "Great question — happy to dive deeper. What specific part are you most focused on right now?",
   "Glad this resonated! What's the biggest challenge you're hitting with this?",
