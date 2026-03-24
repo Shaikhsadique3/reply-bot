@@ -437,6 +437,28 @@ export async function scrapeHashtag(hashtag: string, maxResults: number = 25): P
   }
 }
 
+export async function likeTweet(tweetUrl: string): Promise<boolean> {
+  const context = await getContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(tweetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await randomDelay(2000, 4000);
+
+    const likeButton = await page.$('[data-testid="like"]');
+    if (likeButton) {
+      await likeButton.click();
+      await randomDelay(800, 1500);
+      logger.info({ tweetUrl }, "Tweet liked ✓");
+    }
+    await page.close();
+    return true;
+  } catch (err) {
+    logger.warn({ err, tweetUrl }, "Could not like tweet (non-critical)");
+    await page.close().catch(() => {});
+    return false;
+  }
+}
+
 export async function postReply(tweetUrl: string, replyText: string): Promise<boolean> {
   const context = await getContext();
   const page = await context.newPage();

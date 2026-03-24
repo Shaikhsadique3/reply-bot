@@ -2,18 +2,44 @@ import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { logger } from "../lib/logger";
-import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, scrapeNotifications } from "./browserAutomation";
+import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, likeTweet, scrapeNotifications } from "./browserAutomation";
 import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
 import { generateReplyWithContext, generateConversationReply } from "./replyGenerator";
 
 type EngineStatus = "idle" | "running" | "stopping" | "error";
 
 const MAX_TWEET_AGE_HOURS = 24;
+const AUTHOR_COOLDOWN_HOURS = 72;
 
 let engineStatus: EngineStatus = "idle";
 let engineLoopTimer: ReturnType<typeof setTimeout> | null = null;
 let repliedTweetIds: Set<string> = new Set();
 let notificationRepliedIds: Set<string> = new Set();
+let repliedAuthors: Map<string, number> = new Map();
+
+function isAuthorOnCooldown(author: string): boolean {
+  const lastReplied = repliedAuthors.get(author);
+  if (!lastReplied) return false;
+  const hoursAgo = (Date.now() - lastReplied) / (1000 * 60 * 60);
+  return hoursAgo < AUTHOR_COOLDOWN_HOURS;
+}
+
+function markAuthorReplied(author: string): void {
+  repliedAuthors.set(author, Date.now());
+  if (repliedAuthors.size > 2000) {
+    const now = Date.now();
+    for (const [a, ts] of repliedAuthors.entries()) {
+      if ((now - ts) / (1000 * 60 * 60) > AUTHOR_COOLDOWN_HOURS) {
+        repliedAuthors.delete(a);
+      }
+    }
+  }
+}
+
+function isActiveHour(): boolean {
+  const hour = new Date().getUTCHours();
+  return hour >= 8 && hour <= 22;
+}
 
 async function loadRepliedIdsFromDb(): Promise<void> {
   try {
@@ -134,6 +160,11 @@ async function intraCycleDelay(): Promise<void> {
 }
 
 async function runOneCycle() {
+  if (!isActiveHour()) {
+    logger.info({ utcHour: new Date().getUTCHours() }, "Outside active hours (08:00–22:00 UTC), skipping cycle");
+    return;
+  }
+
   const config = await getConfig();
 
   const todayCount = await getTodayRepliesCount();
@@ -188,13 +219,20 @@ async function runOneCycle() {
   const scanCount = uniqueScanned.size;
   for (let i = 0; i < scanCount; i++) await incrementDailyStat("tweetsScanned");
 
-  // Filter, rank, remove already-replied, and skip old tweets
+  // Filter, rank, remove already-replied, skip old tweets, and enforce author cooldown
   const filtered: Tweet[] = filterAndRankTweets(Array.from(uniqueScanned.values()))
     .filter((t) => !repliedTweetIds.has(t.id))
     .filter((t) => {
       const ageHours = estimateTweetAgeHours(t);
       if (ageHours > MAX_TWEET_AGE_HOURS) {
         logger.debug({ tweetId: t.id, ageHours: ageHours.toFixed(1) }, "Skipping old tweet");
+        return false;
+      }
+      return true;
+    })
+    .filter((t) => {
+      if (isAuthorOnCooldown(t.author)) {
+        logger.debug({ author: t.author }, "Skipping author on cooldown (72h)");
         return false;
       }
       return true;
@@ -224,9 +262,15 @@ async function runOneCycle() {
     const reply = generateReplyWithContext(tweet);
     logger.info({ tweetId: tweet.id, author: tweet.author }, "Attempting reply");
 
+    if (tweet.url && Math.random() < 0.4) {
+      await likeTweet(tweet.url);
+      await new Promise((res) => setTimeout(res, Math.floor(Math.random() * 5000 + 3000)));
+    }
+
     const success = await postReply(tweet.url, reply);
 
     if (success) {
+      markAuthorReplied(tweet.author);
       await db.insert(replyLogTable).values({
         tweetId: tweet.id,
         tweetAuthor: tweet.author,
