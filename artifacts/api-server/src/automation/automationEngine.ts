@@ -1,16 +1,35 @@
 import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable } from "@workspace/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import { logger } from "../lib/logger";
-import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply } from "./browserAutomation";
-import { filterAndRankTweets, Tweet } from "./tweetFilter";
-import { generateReplyWithContext } from "./replyGenerator";
+import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, scrapeNotifications } from "./browserAutomation";
+import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
+import { generateReplyWithContext, generateConversationReply } from "./replyGenerator";
 
 type EngineStatus = "idle" | "running" | "stopping" | "error";
+
+const MAX_TWEET_AGE_HOURS = 24;
 
 let engineStatus: EngineStatus = "idle";
 let engineLoopTimer: ReturnType<typeof setTimeout> | null = null;
 let repliedTweetIds: Set<string> = new Set();
+let notificationRepliedIds: Set<string> = new Set();
+
+async function loadRepliedIdsFromDb(): Promise<void> {
+  try {
+    const recent = await db
+      .select({ tweetId: replyLogTable.tweetId })
+      .from(replyLogTable)
+      .orderBy(desc(replyLogTable.createdAt))
+      .limit(1000);
+    for (const row of recent) {
+      repliedTweetIds.add(row.tweetId);
+    }
+    logger.info({ count: repliedTweetIds.size }, "Loaded replied tweet IDs from DB");
+  } catch (err) {
+    logger.error({ err }, "Failed to load replied IDs from DB");
+  }
+}
 
 function getTodayDate(): string {
   return new Date().toISOString().split("T")[0];
@@ -169,9 +188,17 @@ async function runOneCycle() {
   const scanCount = uniqueScanned.size;
   for (let i = 0; i < scanCount; i++) await incrementDailyStat("tweetsScanned");
 
-  // Filter, rank, and remove already-replied
+  // Filter, rank, remove already-replied, and skip old tweets
   const filtered: Tweet[] = filterAndRankTweets(Array.from(uniqueScanned.values()))
-    .filter((t) => !repliedTweetIds.has(t.id));
+    .filter((t) => !repliedTweetIds.has(t.id))
+    .filter((t) => {
+      const ageHours = estimateTweetAgeHours(t);
+      if (ageHours > MAX_TWEET_AGE_HOURS) {
+        logger.debug({ tweetId: t.id, ageHours: ageHours.toFixed(1) }, "Skipping old tweet");
+        return false;
+      }
+      return true;
+    });
 
   if (filtered.length === 0) {
     logger.info("No new relevant tweets found in this cycle");
@@ -230,6 +257,93 @@ async function runOneCycle() {
   }
 }
 
+async function checkReplyBacks(): Promise<void> {
+  logger.info("Checking notifications for reply-backs");
+  try {
+    const mentions = await scrapeNotifications(25);
+
+    const config = await getConfig();
+    const dailyLimit = config.dailyReplyLimit || 40;
+    const todayCount = await getTodayRepliesCount();
+    const remaining = dailyLimit - todayCount;
+
+    if (remaining <= 0) {
+      logger.info("Daily limit reached, skipping reply-back check");
+      return;
+    }
+
+    let replyBackCount = 0;
+
+    for (const mention of mentions) {
+      if (replyBackCount >= Math.min(2, remaining)) break;
+      if (engineStatus !== "running") break;
+
+      if (notificationRepliedIds.has(mention.id)) continue;
+      if (repliedTweetIds.has(mention.id)) continue;
+
+      const isReplyToOurTweet = mention.replyToTweetId && repliedTweetIds.has(mention.replyToTweetId);
+      if (!isReplyToOurTweet) continue;
+
+      let originalContext: string | undefined;
+      try {
+        const originalLog = await db
+          .select({ tweetContent: replyLogTable.tweetContent, replyContent: replyLogTable.replyContent })
+          .from(replyLogTable)
+          .where(eq(replyLogTable.tweetId, mention.replyToTweetId!))
+          .limit(1);
+        if (originalLog.length > 0) {
+          originalContext = `${originalLog[0].tweetContent} ${originalLog[0].replyContent}`;
+        }
+      } catch {}
+
+      const reply = generateConversationReply(mention.content, originalContext);
+
+      logger.info({ mentionId: mention.id, author: mention.author }, "Replying back to conversation");
+      const success = await postReply(mention.url, reply);
+
+      notificationRepliedIds.add(mention.id);
+      repliedTweetIds.add(mention.id);
+
+      if (success) {
+        await db.insert(replyLogTable).values({
+          tweetId: mention.id,
+          tweetAuthor: mention.author,
+          tweetContent: mention.content.slice(0, 500),
+          replyContent: reply,
+          status: "posted",
+          postedAt: new Date(),
+        });
+        await incrementDailyStat("repliesPosted");
+        replyBackCount++;
+        logger.info({ mentionId: mention.id }, "Reply-back posted ✓");
+      } else {
+        await db.insert(replyLogTable).values({
+          tweetId: mention.id,
+          tweetAuthor: mention.author,
+          tweetContent: mention.content.slice(0, 500),
+          replyContent: reply,
+          status: "failed",
+          errorMessage: "Reply-back failed",
+        });
+        await incrementDailyStat("errorsCount");
+      }
+
+      if (replyBackCount < Math.min(2, remaining) && engineStatus === "running") {
+        await intraCycleDelay();
+      }
+    }
+
+    if (notificationRepliedIds.size > 2000) {
+      const arr = Array.from(notificationRepliedIds);
+      notificationRepliedIds = new Set(arr.slice(-1000));
+    }
+
+    logger.info({ replyBackCount }, "Reply-back check complete");
+  } catch (err) {
+    logger.error({ err }, "Error in reply-back check");
+  }
+}
+
 async function engineLoop() {
   if (engineStatus !== "running") return;
 
@@ -238,6 +352,14 @@ async function engineLoop() {
   } catch (err) {
     logger.error({ err }, "Engine cycle error");
     await incrementDailyStat("errorsCount");
+  }
+
+  if (engineStatus !== "running") return;
+
+  try {
+    await checkReplyBacks();
+  } catch (err) {
+    logger.error({ err }, "Reply-back check error");
   }
 
   if (engineStatus !== "running") return;
@@ -268,6 +390,8 @@ export async function startEngine(): Promise<{ success: boolean; message: string
 
   engineStatus = "running";
   logger.info("Automation engine starting");
+
+  await loadRepliedIdsFromDb();
 
   await db.update(automationConfigTable).set({ isRunning: true, updatedAt: new Date() }).where(eq(automationConfigTable.id, 1));
 

@@ -307,9 +307,11 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
         const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+        const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
+        const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
 
         if (tweetText && tweetText.length > 20) {
           tweets.push({
@@ -317,6 +319,7 @@ export async function searchTweets(query: string, maxResults: number = 20): Prom
             author: authorHandle,
             content: tweetText,
             url: tweetLink,
+            timestamp,
           });
         }
       } catch {}
@@ -360,12 +363,14 @@ export async function scrapeHomeFeed(maxResults: number = 30): Promise<Tweet[]> 
         const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+        const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
+        const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
 
         if (tweetText && tweetText.length > 20 && tweetLink) {
-          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink });
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp });
         }
       } catch {}
     }
@@ -410,12 +415,14 @@ export async function scrapeHashtag(hashtag: string, maxResults: number = 25): P
         const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
         const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
         const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+        const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
 
         const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
         const tweetId = tweetIdMatch ? tweetIdMatch[1] : `${Date.now()}-${Math.random()}`;
+        const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
 
         if (tweetText && tweetText.length > 20 && tweetLink) {
-          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink });
+          tweets.push({ id: tweetId, author: authorHandle, content: tweetText, url: tweetLink, timestamp });
         }
       } catch {}
     }
@@ -490,5 +497,78 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     logger.error({ err, tweetUrl }, "Error posting reply");
     await page.close().catch(() => {});
     return false;
+  }
+}
+
+export interface NotificationTweet extends Tweet {
+  replyToTweetId?: string;
+}
+
+export async function scrapeNotifications(maxResults: number = 20): Promise<NotificationTweet[]> {
+  const context = await getContext();
+  const page = await context.newPage();
+  const notifications: NotificationTweet[] = [];
+
+  try {
+    logger.info("Scraping notifications/mentions");
+    await page.goto("https://x.com/notifications/mentions", {
+      waitUntil: "domcontentloaded",
+      timeout: 45000,
+    });
+
+    await randomDelay(4000, 6000);
+    await humanScroll(page);
+    await randomDelay(2000, 3000);
+    await humanScroll(page);
+    await randomDelay(1500, 2500);
+
+    const tweetElements = await page.$$('[data-testid="tweet"]');
+    logger.info({ count: tweetElements.length }, "Notification tweet elements found");
+
+    for (const el of tweetElements.slice(0, maxResults)) {
+      try {
+        const tweetText = await el.$eval('[data-testid="tweetText"]', (node) => node.textContent || "").catch(() => "");
+        const authorHandle = await el.$eval('[data-testid="User-Name"]', (node) => node.textContent || "").catch(() => "unknown");
+        const tweetLink = await el.$eval('a[href*="/status/"]', (node) => (node as HTMLAnchorElement).href || "").catch(() => "");
+        const tweetDatetime = await el.$eval("time", (node) => (node as HTMLTimeElement).getAttribute("datetime") || "").catch(() => "");
+
+        const tweetIdMatch = tweetLink.match(/\/status\/(\d+)/);
+        const tweetId = tweetIdMatch ? tweetIdMatch[1] : "";
+
+        if (!tweetId || !tweetText || tweetText.length < 5) continue;
+
+        const timestamp = tweetDatetime ? new Date(tweetDatetime) : undefined;
+
+        const allLinks = await el.$$eval('a[href*="/status/"]', (nodes) =>
+          nodes.map((n) => (n as HTMLAnchorElement).href)
+        ).catch(() => [] as string[]);
+
+        let replyToTweetId: string | undefined;
+        for (const link of allLinks) {
+          const m = link.match(/\/status\/(\d+)/);
+          if (m && m[1] !== tweetId) {
+            replyToTweetId = m[1];
+            break;
+          }
+        }
+
+        notifications.push({
+          id: tweetId,
+          author: authorHandle,
+          content: tweetText,
+          url: tweetLink,
+          timestamp,
+          replyToTweetId,
+        });
+      } catch {}
+    }
+
+    logger.info({ found: notifications.length }, "Notifications scrape complete");
+    await page.close();
+    return notifications;
+  } catch (err) {
+    logger.error({ err }, "Error scraping notifications");
+    await page.close().catch(() => {});
+    return [];
   }
 }

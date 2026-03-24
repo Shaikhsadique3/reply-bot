@@ -3,6 +3,20 @@ export interface Tweet {
   author: string;
   content: string;
   url: string;
+  timestamp?: Date;
+}
+
+export function estimateTweetAgeHours(tweet: Tweet): number {
+  if (tweet.timestamp) {
+    return (Date.now() - tweet.timestamp.getTime()) / (1000 * 60 * 60);
+  }
+  const numericId = /^\d+$/.test(tweet.id) ? BigInt(tweet.id) : 0n;
+  if (numericId > 0n) {
+    const TWITTER_EPOCH = 1288834974657n;
+    const tweetTimestampMs = (numericId >> 22n) + TWITTER_EPOCH;
+    return (Date.now() - Number(tweetTimestampMs)) / (1000 * 60 * 60);
+  }
+  return 0;
 }
 
 const HIGH_INTENT_KEYWORDS = [

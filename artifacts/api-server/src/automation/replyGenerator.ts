@@ -93,3 +93,28 @@ export function generateReplyWithContext(tweet: Tweet): string {
 export function generateReply(tweet: Tweet): string {
   return generateReplyWithContext(tweet);
 }
+
+const CONVERSATION_CONTINUATIONS = [
+  "Great question — happy to dive deeper. What specific part are you most focused on right now?",
+  "Glad this resonated! What's the biggest challenge you're hitting with this?",
+  "Totally. What stage are you at — pre-revenue, early traction, or scaling?",
+  "Makes sense. What have you already tried? Would help me give you a more specific answer.",
+  "Good point. What's your current setup look like? Happy to give more targeted advice.",
+  "Appreciate you sharing that. What does your retention curve look like week-over-week?",
+  "Exactly — the details matter a lot here. What does your ICP look like?",
+  "That's a really common friction point. How long have you been seeing this pattern?",
+  "Agree. What's the one metric you're most trying to move right now?",
+  "Happy to help you think through it. What's your biggest constraint — time, money, or team bandwidth?",
+];
+
+export function generateConversationReply(replyContent: string, originalContext?: string): string {
+  const combined = `${replyContent} ${originalContext || ""}`;
+  const category = detectTweetCategory(combined);
+
+  if (category !== "general") {
+    const templates = REPLY_TEMPLATES[category];
+    return pickRandom(templates);
+  }
+
+  return pickRandom(CONVERSATION_CONTINUATIONS);
+}
