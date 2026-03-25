@@ -9,6 +9,9 @@ export const xSessionTable = pgTable("x_sessions", {
   cookies: jsonb("cookies"),
   sessionValid: boolean("session_valid").default(false),
   lastLoginAt: timestamp("last_login_at"),
+  xUsername: text("x_username"),
+  xDisplayName: text("x_display_name"),
+  xAvatarUrl: text("x_avatar_url"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

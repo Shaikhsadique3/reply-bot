@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable, originalPostsTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { saveCredentials, saveTokenManually } from "../automation/sessionManager";
+import { saveCredentials, saveTokenManually, saveXProfile } from "../automation/sessionManager";
 import { loginToX, closeBrowser } from "../automation/browserAutomation";
 import { startEngine, stopEngine, getEngineStatus } from "../automation/automationEngine";
 import { z } from "zod";
@@ -45,6 +45,9 @@ router.get("/session", async (req, res) => {
       email: xSessionTable.email,
       sessionValid: xSessionTable.sessionValid,
       lastLoginAt: xSessionTable.lastLoginAt,
+      xUsername: xSessionTable.xUsername,
+      xDisplayName: xSessionTable.xDisplayName,
+      xAvatarUrl: xSessionTable.xAvatarUrl,
     }).from(xSessionTable).limit(1);
 
     if (sessions.length === 0) {
@@ -57,6 +60,9 @@ router.get("/session", async (req, res) => {
       email: sessions[0].email,
       sessionValid: sessions[0].sessionValid,
       lastLoginAt: sessions[0].lastLoginAt,
+      xUsername: sessions[0].xUsername,
+      xDisplayName: sessions[0].xDisplayName,
+      xAvatarUrl: sessions[0].xAvatarUrl,
     });
   } catch (err) {
     req.log.error({ err }, "Error checking session");
@@ -67,6 +73,8 @@ router.get("/session", async (req, res) => {
 router.post("/import-token", async (req, res) => {
   const schema = z.object({
     authToken: z.string().min(10, "auth_token is too short"),
+    xUsername: z.string().optional(),
+    xDisplayName: z.string().optional(),
   });
 
   const parsed = schema.safeParse(req.body);
@@ -77,6 +85,19 @@ router.post("/import-token", async (req, res) => {
 
   try {
     await saveTokenManually(parsed.data.authToken);
+
+    if (parsed.data.xUsername || parsed.data.xDisplayName) {
+      const sessions = await db.select({ email: xSessionTable.email }).from(xSessionTable).limit(1);
+      if (sessions.length > 0) {
+        const username = parsed.data.xUsername?.replace(/^@/, "");
+        await saveXProfile(sessions[0].email, {
+          xUsername: username,
+          xDisplayName: parsed.data.xDisplayName,
+          xAvatarUrl: username ? `https://unavatar.io/x/${username}` : undefined,
+        });
+      }
+    }
+
     res.json({ success: true, message: "Session token saved. Engine can now start." });
   } catch (err) {
     req.log.error({ err }, "Error saving manual token");

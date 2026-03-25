@@ -8,12 +8,12 @@ import { customFetch } from "./custom-fetch";
 
 export function useImportToken() {
   return useMutation({
-    mutationFn: async (authToken: string) => {
+    mutationFn: async (payload: { authToken: string; xUsername?: string; xDisplayName?: string }) => {
       return customFetch<{ success: boolean; message: string }>(
         "/api/automation/import-token",
         {
           method: "POST",
-          body: JSON.stringify({ authToken }),
+          body: JSON.stringify(payload),
           headers: { "Content-Type": "application/json" },
         }
       );

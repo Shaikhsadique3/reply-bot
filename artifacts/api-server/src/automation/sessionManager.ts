@@ -58,10 +58,26 @@ export async function getCredentials(): Promise<{ email: string; password: strin
   const sessions = await db.select().from(xSessionTable).limit(1);
   if (sessions.length === 0) return null;
   const session = sessions[0];
+  if (!session.passwordEncrypted || session.passwordEncrypted === "manual" || !session.passwordEncrypted.includes(":")) {
+    return null;
+  }
   return {
     email: session.email,
     password: decryptPassword(session.passwordEncrypted),
   };
+}
+
+export async function saveXProfile(email: string, profile: { xUsername?: string; xDisplayName?: string; xAvatarUrl?: string }): Promise<void> {
+  await db
+    .update(xSessionTable)
+    .set({
+      xUsername: profile.xUsername ?? null,
+      xDisplayName: profile.xDisplayName ?? null,
+      xAvatarUrl: profile.xAvatarUrl ?? null,
+      updatedAt: new Date(),
+    })
+    .where(eq(xSessionTable.email, email));
+  logger.info({ email, ...profile }, "X profile info saved");
 }
 
 export async function saveCookies(email: string, cookies: object[]): Promise<void> {

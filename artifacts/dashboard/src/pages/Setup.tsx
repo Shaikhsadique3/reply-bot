@@ -27,6 +27,8 @@ const setupSchema = z.object({
 
 const tokenSchema = z.object({
   authToken: z.string().min(10, "Paste a valid auth_token value"),
+  xUsername: z.string().optional(),
+  xDisplayName: z.string().optional(),
 });
 
 type SetupFormValues = z.infer<typeof setupSchema>;
@@ -73,8 +75,12 @@ export default function Setup() {
   const sessionValid = (session as any)?.sessionValid;
   const sessionEmail = (session as any)?.email || "";
   const lastLoginAt = (session as any)?.lastLoginAt;
+  const xUsername = (session as any)?.xUsername || "";
+  const xDisplayName = (session as any)?.xDisplayName || "";
+  const xAvatarUrl = (session as any)?.xAvatarUrl || "";
   const isTokenOnly = sessionEmail === "manual-token@x.com";
-  const displayName = isTokenOnly ? "Token-based session" : sessionEmail;
+  const displayName = xDisplayName || (isTokenOnly ? "X Account" : sessionEmail);
+  const handleLabel = xUsername ? `@${xUsername}` : (isTokenOnly ? "Connected via auth_token" : sessionEmail);
 
   const form = useForm<SetupFormValues>({
     resolver: zodResolver(setupSchema),
@@ -116,7 +122,11 @@ export default function Setup() {
     setTokenStep("authenticating");
     setTokenError("");
     try {
-      const res = await importToken.mutateAsync(data.authToken.trim());
+      const res = await importToken.mutateAsync({
+        authToken: data.authToken.trim(),
+        xUsername: data.xUsername?.trim() || undefined,
+        xDisplayName: data.xDisplayName?.trim() || undefined,
+      });
       if (res.success) {
         setTokenStep("success");
         await refetchSession();
@@ -164,28 +174,52 @@ export default function Setup() {
 
           <CardContent className="space-y-4">
             {/* Account Info */}
-            <div className="rounded-xl bg-secondary/40 border border-border/50 p-4 space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shrink-0">
-                  {isTokenOnly
-                    ? <Key className="w-5 h-5 text-white" />
-                    : <User className="w-5 h-5 text-white" />
-                  }
+            <div className="rounded-xl bg-secondary/40 border border-border/50 p-4 space-y-4">
+              {/* Avatar + Name Row */}
+              <div className="flex items-center gap-4">
+                <div className="relative shrink-0">
+                  {xAvatarUrl ? (
+                    <img
+                      src={xAvatarUrl}
+                      alt={displayName}
+                      className="w-14 h-14 rounded-full object-cover border-2 border-border/60"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                        (e.target as HTMLImageElement).nextElementSibling?.removeAttribute("hidden");
+                      }}
+                    />
+                  ) : null}
+                  <div
+                    className={`w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center ${xAvatarUrl ? "hidden" : ""}`}
+                    hidden={!!xAvatarUrl}
+                  >
+                    {xUsername
+                      ? <span className="text-white font-bold text-xl">{xUsername[0].toUpperCase()}</span>
+                      : isTokenOnly
+                        ? <Key className="w-6 h-6 text-white" />
+                        : <User className="w-6 h-6 text-white" />
+                    }
+                  </div>
+                  {/* X logo badge */}
+                  <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-black border-2 border-background flex items-center justify-center">
+                    <svg viewBox="0 0 24 24" className="w-2.5 h-2.5 fill-white"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.746l7.73-8.835L1.254 2.25H8.08l4.259 5.631zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="font-semibold text-foreground truncate">{displayName}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {isTokenOnly ? "Connected via auth_token cookie" : "Connected via auto-login"}
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-foreground text-lg leading-tight truncate">{displayName}</p>
+                  <p className="text-sm text-muted-foreground truncate">{handleLabel}</p>
+                  <p className="text-xs text-muted-foreground/70 mt-0.5">
+                    {isTokenOnly ? "Connected via auth_token" : "Connected via auto-login"}
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-lg bg-card/60 border border-border/40 p-3">
                   <p className="text-[10px] text-muted-foreground mb-1 flex items-center gap-1">
                     <Wifi className="w-3 h-3" /> Session Status
                   </p>
-                  <p className={`text-sm font-semibold ${sessionValid ? "text-green-400" : "text-muted-foreground"}`}>
+                  <p className={`text-sm font-semibold ${sessionValid ? "text-green-400" : "text-amber-400"}`}>
                     {sessionValid ? "Valid & Active" : "Needs Refresh"}
                   </p>
                 </div>
@@ -382,6 +416,36 @@ export default function Setup() {
                         <p className="text-xs text-destructive mt-1.5">{tokenForm.formState.errors.authToken.message}</p>
                       )}
                     </div>
+
+                    {/* Optional profile fields */}
+                    <div className="rounded-xl border border-border/50 bg-secondary/20 p-4 space-y-3">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                        <User className="w-3.5 h-3.5" /> Account Profile (Optional)
+                      </p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-medium mb-1 block text-muted-foreground">X Username</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">@</span>
+                            <Input
+                              placeholder="yourusername"
+                              className="pl-7 h-9 text-sm"
+                              {...tokenForm.register("xUsername")}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="text-xs font-medium mb-1 block text-muted-foreground">Display Name</label>
+                          <Input
+                            placeholder="Your Name"
+                            className="h-9 text-sm"
+                            {...tokenForm.register("xDisplayName")}
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground">Shown on your account card. Helps identify the connected account.</p>
+                    </div>
+
                     <div className="bg-secondary/50 rounded-lg p-3 text-xs text-muted-foreground flex gap-3 border border-border/50">
                       <ShieldCheck className="w-6 h-6 text-primary shrink-0" />
                       <p>Token stored encrypted in your private database. Never transmitted externally.</p>
