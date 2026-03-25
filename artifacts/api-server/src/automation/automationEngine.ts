@@ -48,8 +48,14 @@ function markAuthorReplied(author: string): void {
 let cachedActiveHoursStart: number = 0;
 let cachedActiveHoursEnd: number = 23;
 
+function getISTHour(): number {
+  // IST = UTC + 5:30
+  const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+  return new Date(Date.now() + istOffsetMs).getUTCHours();
+}
+
 function isActiveHour(): boolean {
-  const hour = new Date().getUTCHours();
+  const hour = getISTHour();
   const start = cachedActiveHoursStart;
   const end = cachedActiveHoursEnd;
   if (start <= end) {
@@ -186,8 +192,8 @@ async function runOneCycle() {
 
   if (!isActiveHour()) {
     logger.info(
-      { utcHour: new Date().getUTCHours(), activeWindow: `${cachedActiveHoursStart}:00–${cachedActiveHoursEnd}:59 UTC` },
-      "Outside active hours, skipping cycle"
+      { istHour: getISTHour(), activeWindow: `${cachedActiveHoursStart}:00–${cachedActiveHoursEnd}:59 IST` },
+      "Outside active hours (IST), skipping cycle"
     );
     return;
   }

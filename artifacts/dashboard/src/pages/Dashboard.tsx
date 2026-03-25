@@ -188,7 +188,7 @@ export default function Dashboard() {
               )}
             </h2>
             <p className="text-muted-foreground text-xs mt-0.5">
-              Active hours: {String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–{String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 UTC · 72h author cooldown · {VIRAL_REPLY_THRESHOLD}+ replies triggers original post
+              Active hours: {String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–{String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 IST · 72h author cooldown · {VIRAL_REPLY_THRESHOLD}+ replies triggers original post
             </p>
           </div>
         </div>
@@ -243,7 +243,7 @@ export default function Dashboard() {
                     </div>
                     <div>
                       <label className="text-sm font-medium mb-1.5 block">
-                        Active Hours (UTC) <span className="text-muted-foreground text-xs">— engine only runs in this window</span>
+                        Active Hours (IST) <span className="text-muted-foreground text-xs">— engine only runs in this window</span>
                       </label>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
@@ -255,7 +255,7 @@ export default function Dashboard() {
                           <Input type="number" min={0} max={23} {...form.register("activeHoursEnd")} />
                         </div>
                       </div>
-                      <p className="text-[10px] text-muted-foreground mt-1.5">Default 0–23 = always on. e.g. 8–22 = 8am to 10pm UTC only.</p>
+                      <p className="text-[10px] text-muted-foreground mt-1.5">Default 0–23 = always on. e.g. 8–22 = 8am to 10pm IST only.</p>
                     </div>
                     <div className="rounded-lg border border-border/50 bg-secondary/30 p-3 text-xs text-muted-foreground space-y-1">
                       <p className="font-medium text-foreground">Safety Rules (Always Active)</p>
@@ -345,7 +345,7 @@ export default function Dashboard() {
             </div>
             <h3 className={`text-3xl font-display font-bold ${safetyColor}`}>{safetyScore}</h3>
             <p className="text-[10px] text-muted-foreground mt-3 border-t border-border pt-2">
-              Status: <span className={safetyColor}>{safetyLabel}</span> · {todayStats.errorsCount} errors
+              Status: <span className={safetyColor}>{safetyLabel}</span> · {todayStats.errorsCount} {todayStats.errorsCount === 1 ? "error" : "errors"}
             </p>
           </CardContent>
         </Card>
@@ -399,7 +399,7 @@ export default function Dashboard() {
             {[
               { label: "Old post filter", desc: "Only tweets < 24h old", active: true },
               { label: "Author cooldown", desc: "72h between same author", active: true },
-              { label: "Active hours only", desc: `${String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–${String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 UTC`, active: true },
+              { label: "Active hours only", desc: `${String(configData?.activeHoursStart ?? 0).padStart(2,'0')}:00–${String(configData?.activeHoursEnd ?? 23).padStart(2,'0')}:59 IST`, active: true },
               { label: "Like before reply", desc: "40% natural engagement", active: true },
               { label: "Viral detection", desc: `20+ replies → original post`, active: true },
               { label: "Reply-back", desc: "Responds to conversation replies", active: true },
