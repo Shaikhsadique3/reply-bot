@@ -28,12 +28,12 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
   const isConnected = session?.hasSession && (session as any)?.sessionValid;
 
   useEffect(() => {
-    if (!isLoading && session && !isConnected && location !== "/setup") {
+    // Only redirect to /setup when there is no session at all and the user is on a protected page
+    if (!isLoading && session && !session.hasSession && location !== "/setup") {
       setLocation("/setup");
-    } else if (!isLoading && isConnected && location === "/setup") {
-      setLocation("/");
     }
-  }, [session, isLoading, location, setLocation, isConnected]);
+    // Do NOT redirect away from /setup when connected — let Setup.tsx show the account info
+  }, [session, isLoading, location, setLocation]);
 
   if (isLoading) {
     return (
@@ -44,9 +44,8 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
     );
   }
 
-  // Prevent flash of content during redirect
-  if (!isConnected && location !== "/setup") return null;
-  if (isConnected && location === "/setup") return null;
+  // Prevent flash of content during redirect (only block if truly no session and not on setup)
+  if (!session?.hasSession && location !== "/setup") return null;
 
   return (
     <Layout>

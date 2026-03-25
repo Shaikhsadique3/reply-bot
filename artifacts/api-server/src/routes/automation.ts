@@ -84,6 +84,17 @@ router.post("/import-token", async (req, res) => {
   }
 });
 
+router.delete("/session", async (req, res) => {
+  try {
+    await db.delete(xSessionTable);
+    req.log.info("Session disconnected");
+    res.json({ success: true, message: "Account disconnected" });
+  } catch (err) {
+    req.log.error({ err }, "Error disconnecting session");
+    res.status(500).json({ error: "Failed to disconnect" });
+  }
+});
+
 router.post("/start", async (req, res) => {
   try {
     const result = await startEngine();

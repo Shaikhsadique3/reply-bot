@@ -3,10 +3,12 @@ import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
+import { useMutation } from "@tanstack/react-query";
+import { format, parseISO } from "date-fns";
 import {
   Lock, Twitter, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle,
-  Key, Copy, ChevronRight, Monitor
+  Key, ChevronRight, Monitor, LogOut, RefreshCw, User, Clock, Wifi, WifiOff, Plus
 } from "lucide-react";
 import { useSetCredentials, useGetSession, useImportToken } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
@@ -15,6 +17,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
 
 const setupSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -27,34 +31,54 @@ const tokenSchema = z.object({
 
 type SetupFormValues = z.infer<typeof setupSchema>;
 type TokenFormValues = z.infer<typeof tokenSchema>;
-
 type StepState = "idle" | "authenticating" | "success" | "error";
 
-const steps = [
+const tokenSteps = [
   { label: "Open x.com in your browser and log in" },
-  { label: 'Press F12 to open DevTools → go to "Application" tab' },
-  { label: 'On the left expand "Cookies" → click "https://x.com"' },
-  { label: 'Find the cookie named "auth_token", double-click its Value to copy it' },
-  { label: "Paste it in the box below" },
+  { label: 'Press F12 → go to "Application" tab → "Cookies" → "https://x.com"' },
+  { label: 'Find "auth_token", copy its Value' },
+  { label: "Paste it below" },
 ];
 
 export default function Setup() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [setupStep, setSetupStep] = useState<StepState>("idle");
   const [tokenStep, setTokenStep] = useState<StepState>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [tokenError, setTokenError] = useState("");
+  const [showReconnect, setShowReconnect] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
-  const { data: session, refetch: refetchSession } = useGetSession();
+  const { data: session, refetch: refetchSession, isLoading: sessionLoading } = useGetSession({
+    query: { refetchInterval: 15000 }
+  });
   const setCredentials = useSetCredentials();
   const importToken = useImportToken();
 
-  const savedEmail = (session as any)?.email && (session as any).email !== "manual-token@x.com"
-    ? (session as any).email : "";
+  const disconnectMutation = useMutation({
+    mutationFn: () => fetch("/api/automation/session", { method: "DELETE" }).then(r => r.json()),
+    onSuccess: () => {
+      toast({ title: "Account Disconnected", description: "Session cleared successfully." });
+      setConfirmDisconnect(false);
+      setShowReconnect(false);
+      refetchSession();
+    },
+    onError: () => {
+      toast({ title: "Error", description: "Failed to disconnect. Try again.", variant: "destructive" });
+    }
+  });
+
+  const hasSession = (session as any)?.hasSession;
+  const sessionValid = (session as any)?.sessionValid;
+  const sessionEmail = (session as any)?.email || "";
+  const lastLoginAt = (session as any)?.lastLoginAt;
+  const isTokenOnly = sessionEmail === "manual-token@x.com";
+  const displayName = isTokenOnly ? "Token-based session" : sessionEmail;
 
   const form = useForm<SetupFormValues>({
     resolver: zodResolver(setupSchema),
-    defaultValues: { email: savedEmail, password: "" },
+    defaultValues: { email: isTokenOnly ? "" : sessionEmail, password: "" },
   });
 
   const tokenForm = useForm<TokenFormValues>({
@@ -62,12 +86,11 @@ export default function Setup() {
     defaultValues: { authToken: "" },
   });
 
-  // Pre-fill email when session data loads
   useEffect(() => {
-    if (savedEmail && !form.getValues("email")) {
-      form.setValue("email", savedEmail);
+    if (sessionEmail && !isTokenOnly && !form.getValues("email")) {
+      form.setValue("email", sessionEmail);
     }
-  }, [savedEmail]);
+  }, [sessionEmail]);
 
   const onSubmit = async (data: SetupFormValues) => {
     setSetupStep("authenticating");
@@ -77,6 +100,7 @@ export default function Setup() {
       if (res.success) {
         setSetupStep("success");
         await refetchSession();
+        setShowReconnect(false);
         setTimeout(() => setLocation("/"), 2000);
       } else {
         setSetupStep("error");
@@ -84,7 +108,7 @@ export default function Setup() {
       }
     } catch (err: any) {
       setSetupStep("error");
-      setErrorMsg(err?.message || "An unexpected error occurred during connection.");
+      setErrorMsg(err?.message || "An unexpected error occurred.");
     }
   };
 
@@ -96,6 +120,7 @@ export default function Setup() {
       if (res.success) {
         setTokenStep("success");
         await refetchSession();
+        setShowReconnect(false);
         setTimeout(() => setLocation("/"), 2000);
       } else {
         setTokenStep("error");
@@ -107,6 +132,148 @@ export default function Setup() {
     }
   };
 
+  // ── CONNECTED STATE ──────────────────────────────────────────────────────
+  if (hasSession && !showReconnect) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="max-w-lg mx-auto mt-8 md:mt-16 space-y-4"
+      >
+        {/* Connected Account Card */}
+        <Card className="border-border/50 overflow-hidden">
+          <div className="h-1.5 w-full bg-gradient-to-r from-primary via-blue-500 to-indigo-500" />
+          <CardHeader className="pb-4">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base">Connected Account</CardTitle>
+              {sessionValid ? (
+                <Badge className="bg-green-500/15 text-green-400 border-green-500/20 gap-1.5">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-green-500" />
+                  </span>
+                  Active
+                </Badge>
+              ) : (
+                <Badge variant="secondary" className="gap-1.5">
+                  <WifiOff className="w-3 h-3" /> Inactive
+                </Badge>
+              )}
+            </div>
+          </CardHeader>
+
+          <CardContent className="space-y-4">
+            {/* Account Info */}
+            <div className="rounded-xl bg-secondary/40 border border-border/50 p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shrink-0">
+                  {isTokenOnly
+                    ? <Key className="w-5 h-5 text-white" />
+                    : <User className="w-5 h-5 text-white" />
+                  }
+                </div>
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground truncate">{displayName}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isTokenOnly ? "Connected via auth_token cookie" : "Connected via auto-login"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="rounded-lg bg-card/60 border border-border/40 p-3">
+                  <p className="text-[10px] text-muted-foreground mb-1 flex items-center gap-1">
+                    <Wifi className="w-3 h-3" /> Session Status
+                  </p>
+                  <p className={`text-sm font-semibold ${sessionValid ? "text-green-400" : "text-muted-foreground"}`}>
+                    {sessionValid ? "Valid & Active" : "Needs Refresh"}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-card/60 border border-border/40 p-3">
+                  <p className="text-[10px] text-muted-foreground mb-1 flex items-center gap-1">
+                    <Clock className="w-3 h-3" /> Last Connected
+                  </p>
+                  <p className="text-sm font-semibold text-foreground">
+                    {lastLoginAt
+                      ? format(parseISO(lastLoginAt), "MMM d, HH:mm")
+                      : "—"
+                    }
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                className="flex-1 gap-2"
+                onClick={() => { setShowReconnect(true); setSetupStep("idle"); setTokenStep("idle"); }}
+              >
+                <RefreshCw className="w-4 h-4" /> Reconnect
+              </Button>
+
+              {confirmDisconnect ? (
+                <div className="flex gap-2 flex-1">
+                  <Button
+                    variant="destructive"
+                    className="flex-1 text-xs"
+                    onClick={() => disconnectMutation.mutate()}
+                    isLoading={disconnectMutation.isPending}
+                  >
+                    Yes, Disconnect
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="flex-1 text-xs"
+                    onClick={() => setConfirmDisconnect(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant="outline"
+                  className="flex-1 gap-2 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setConfirmDisconnect(true)}
+                >
+                  <LogOut className="w-4 h-4" /> Disconnect
+                </Button>
+              )}
+            </div>
+
+            {confirmDisconnect && (
+              <p className="text-xs text-center text-muted-foreground animate-pulse">
+                This will remove the session. The engine will stop working until you reconnect.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Security Info */}
+        <Card className="border-border/30 bg-card/30">
+          <CardContent className="p-4">
+            <div className="flex gap-3 items-start">
+              <ShieldCheck className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Session Security</p>
+                <p className="text-xs text-muted-foreground">
+                  Credentials are encrypted with AES-256-GCM and stored in your private database.
+                  Your token is never transmitted to any external service.
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Button variant="ghost" className="w-full text-muted-foreground text-xs" onClick={() => setLocation("/")}>
+          ← Back to Dashboard
+        </Button>
+      </motion.div>
+    );
+  }
+
+  // ── CONNECT / RECONNECT FORM ─────────────────────────────────────────────
   const SuccessScreen = () => (
     <motion.div
       initial={{ scale: 0.9, opacity: 0 }}
@@ -124,8 +291,8 @@ export default function Setup() {
   const AuthenticatingScreen = () => (
     <div className="py-10 flex flex-col items-center text-center">
       <div className="relative w-20 h-20 mb-6">
-        <div className="absolute inset-0 rounded-full border-4 border-secondary"></div>
-        <div className="absolute inset-0 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
+        <div className="absolute inset-0 rounded-full border-4 border-secondary" />
+        <div className="absolute inset-0 rounded-full border-4 border-primary border-t-transparent animate-spin" />
         <ShieldCheck className="absolute inset-0 m-auto text-primary w-8 h-8 animate-pulse" />
       </div>
       <h3 className="text-lg font-bold mb-2">Establishing Secure Session</h3>
@@ -139,9 +306,9 @@ export default function Setup() {
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-lg mx-auto mt-8 md:mt-16"
+      className="max-w-lg mx-auto mt-8 md:mt-16 space-y-4"
     >
-      <div className="flex justify-center mb-8">
+      <div className="flex justify-center mb-6">
         <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/25">
           <Twitter className="w-8 h-8 text-white" />
         </div>
@@ -149,9 +316,13 @@ export default function Setup() {
 
       <Card className="border-border/50">
         <CardHeader className="text-center pb-6">
-          <CardTitle className="text-2xl">Connect X Account</CardTitle>
+          <CardTitle className="text-2xl">
+            {showReconnect ? "Reconnect Account" : "Connect X Account"}
+          </CardTitle>
           <CardDescription className="text-base mt-2">
-            Choose how to connect your account. The Token method is faster and more reliable.
+            {showReconnect
+              ? "Connect a new session to replace the existing one."
+              : "Choose how to connect. The Token method is faster and more reliable."}
           </CardDescription>
         </CardHeader>
 
@@ -175,10 +346,9 @@ export default function Setup() {
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {/* Step-by-step instructions */}
                   <div className="rounded-xl border border-border bg-secondary/30 p-4 space-y-3">
                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">How to get your auth_token</p>
-                    {steps.map((s, i) => (
+                    {tokenSteps.map((s, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <span className="w-5 h-5 shrink-0 rounded-full bg-primary/20 text-primary text-[11px] font-bold flex items-center justify-center mt-0.5">
                           {i + 1}
@@ -196,7 +366,6 @@ export default function Setup() {
                         <AlertDescription>{tokenError}</AlertDescription>
                       </Alert>
                     )}
-
                     <div>
                       <label className="text-sm font-medium mb-1.5 block text-muted-foreground">
                         Paste auth_token value
@@ -213,12 +382,10 @@ export default function Setup() {
                         <p className="text-xs text-destructive mt-1.5">{tokenForm.formState.errors.authToken.message}</p>
                       )}
                     </div>
-
                     <div className="bg-secondary/50 rounded-lg p-3 text-xs text-muted-foreground flex gap-3 border border-border/50">
                       <ShieldCheck className="w-6 h-6 text-primary shrink-0" />
-                      <p>The token is stored encrypted in your private database and never transmitted externally.</p>
+                      <p>Token stored encrypted in your private database. Never transmitted externally.</p>
                     </div>
-
                     <Button type="submit" className="w-full h-12 text-base font-semibold group" isLoading={importToken.isPending}>
                       Connect with Token
                       <ChevronRight className="ml-2 w-4 h-4 group-hover:translate-x-1 transition-transform" />
@@ -242,12 +409,11 @@ export default function Setup() {
                         {errorMsg}
                         <br />
                         <span className="text-xs opacity-80 mt-1 block">
-                          Tip: If auto-login keeps failing, switch to the <strong>Paste Token</strong> tab — it always works.
+                          Tip: Switch to the <strong>Paste Token</strong> tab — it always works.
                         </span>
                       </AlertDescription>
                     </Alert>
                   )}
-
                   <div className="space-y-4">
                     <div>
                       <label className="text-sm font-medium mb-1.5 block text-muted-foreground">Email Address</label>
@@ -263,7 +429,6 @@ export default function Setup() {
                         <p className="text-xs text-destructive mt-1.5">{form.formState.errors.email.message}</p>
                       )}
                     </div>
-
                     <div>
                       <label className="text-sm font-medium mb-1.5 block text-muted-foreground">Password</label>
                       <div className="relative">
@@ -280,15 +445,10 @@ export default function Setup() {
                       )}
                     </div>
                   </div>
-
                   <div className="bg-secondary/50 rounded-lg p-4 text-xs text-muted-foreground flex gap-3 border border-border/50">
                     <ShieldCheck className="w-8 h-8 text-primary shrink-0" />
-                    <p>
-                      Credentials are encrypted using AES-256-GCM. Used once to generate persistent session cookies.
-                      Note: Auto-login may take 30–60s and can fail if X shows a CAPTCHA.
-                    </p>
+                    <p>Credentials encrypted with AES-256-GCM. Used once to generate persistent session cookies. May take 30–60s.</p>
                   </div>
-
                   <Button type="submit" className="w-full h-12 text-base font-semibold group">
                     Connect & Initialize Engine
                     <ArrowRight className="ml-2 w-4 h-4 group-hover:translate-x-1 transition-transform" />
@@ -297,6 +457,16 @@ export default function Setup() {
               )}
             </TabsContent>
           </Tabs>
+
+          {showReconnect && (
+            <Button
+              variant="ghost"
+              className="w-full mt-4 text-muted-foreground text-xs"
+              onClick={() => setShowReconnect(false)}
+            >
+              ← Back to account info
+            </Button>
+          )}
         </CardContent>
       </Card>
     </motion.div>
