@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable, originalPostsTable } from "@workspace/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, gte } from "drizzle-orm";
 import { logger } from "../lib/logger";
 import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, postTweet, likeTweet, scrapeNotifications } from "./browserAutomation";
 import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
@@ -67,25 +67,38 @@ function isActiveHour(): boolean {
 
 async function loadRepliedIdsFromDb(): Promise<void> {
   try {
-    const recent = await db
+    // For duplicate-reply prevention: load last 7 days of replied tweet IDs
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const recentReplies = await db
       .select({ tweetId: replyLogTable.tweetId, tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt })
       .from(replyLogTable)
-      .orderBy(desc(replyLogTable.createdAt))
-      .limit(1000);
-    for (const row of recent) {
+      .where(gte(replyLogTable.createdAt, sevenDaysAgo))
+      .orderBy(desc(replyLogTable.createdAt));
+    for (const row of recentReplies) {
       repliedTweetIds.add(row.tweetId);
-      // Rebuild author cooldown map — mark author as replied if within 72h
+    }
+
+    // For author cooldown: load only last 72h (the exact cooldown window) — no count limit
+    const cooldownWindowStart = new Date(Date.now() - AUTHOR_COOLDOWN_HOURS * 60 * 60 * 1000);
+    const cooldownRows = await db
+      .select({ tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt })
+      .from(replyLogTable)
+      .where(gte(replyLogTable.createdAt, cooldownWindowStart))
+      .orderBy(desc(replyLogTable.createdAt));
+    for (const row of cooldownRows) {
       if (row.postedAt) {
         const existingTs = repliedAuthors.get(row.tweetAuthor);
         const ts = new Date(row.postedAt).getTime();
+        // Keep the most recent reply timestamp per author
         if (!existingTs || ts > existingTs) {
           repliedAuthors.set(row.tweetAuthor, ts);
         }
       }
     }
+
     logger.info(
-      { tweetCount: repliedTweetIds.size, authorCount: repliedAuthors.size },
-      "Loaded replied tweet IDs and author cooldowns from DB"
+      { tweetIdCount: repliedTweetIds.size, authorCooldownCount: repliedAuthors.size },
+      "Loaded replied tweet IDs (7d) and author cooldowns (72h) from DB"
     );
   } catch (err) {
     logger.error({ err }, "Failed to load replied IDs from DB");
