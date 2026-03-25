@@ -68,14 +68,25 @@ function isActiveHour(): boolean {
 async function loadRepliedIdsFromDb(): Promise<void> {
   try {
     const recent = await db
-      .select({ tweetId: replyLogTable.tweetId })
+      .select({ tweetId: replyLogTable.tweetId, tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt })
       .from(replyLogTable)
       .orderBy(desc(replyLogTable.createdAt))
       .limit(1000);
     for (const row of recent) {
       repliedTweetIds.add(row.tweetId);
+      // Rebuild author cooldown map — mark author as replied if within 72h
+      if (row.postedAt) {
+        const existingTs = repliedAuthors.get(row.tweetAuthor);
+        const ts = new Date(row.postedAt).getTime();
+        if (!existingTs || ts > existingTs) {
+          repliedAuthors.set(row.tweetAuthor, ts);
+        }
+      }
     }
-    logger.info({ count: repliedTweetIds.size }, "Loaded replied tweet IDs from DB");
+    logger.info(
+      { tweetCount: repliedTweetIds.size, authorCount: repliedAuthors.size },
+      "Loaded replied tweet IDs and author cooldowns from DB"
+    );
   } catch (err) {
     logger.error({ err }, "Failed to load replied IDs from DB");
   }
@@ -426,15 +437,20 @@ async function checkReplyBacks(): Promise<void> {
       if (notificationRepliedIds.has(mention.id)) continue;
       if (repliedTweetIds.has(mention.id)) continue;
 
-      const isReplyToOurTweet = mention.replyToTweetId && repliedTweetIds.has(mention.replyToTweetId);
-      if (!isReplyToOurTweet) continue;
+      // Skip if mention author is still on cooldown
+      if (isAuthorOnCooldown(mention.author)) {
+        logger.debug({ author: mention.author }, "Skipping mention — author on cooldown");
+        continue;
+      }
 
+      // Look up context from our most recent reply to this author (best-effort)
       let originalContext: string | undefined;
       try {
         const originalLog = await db
           .select({ tweetContent: replyLogTable.tweetContent, replyContent: replyLogTable.replyContent })
           .from(replyLogTable)
-          .where(eq(replyLogTable.tweetId, mention.replyToTweetId!))
+          .where(eq(replyLogTable.tweetAuthor, mention.author))
+          .orderBy(desc(replyLogTable.createdAt))
           .limit(1);
         if (originalLog.length > 0) {
           originalContext = `${originalLog[0].tweetContent} ${originalLog[0].replyContent}`;

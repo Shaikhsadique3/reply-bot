@@ -17,7 +17,8 @@ export function estimateTweetAgeHours(tweet: Tweet): number {
     const tweetTimestampMs = (numericId >> 22n) + TWITTER_EPOCH;
     return (Date.now() - Number(tweetTimestampMs)) / (1000 * 60 * 60);
   }
-  return 0;
+  // Unknown age — treat as too old to be safe (do not reply to unknown-age tweets)
+  return Infinity;
 }
 
 const HIGH_INTENT_KEYWORDS = [
