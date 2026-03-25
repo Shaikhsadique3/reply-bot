@@ -150,9 +150,11 @@ export default function Dashboard() {
 
   const engineStatus = statusData?.engineStatus || "idle";
   const todayStats = statusData?.todayStats || { repliesPosted: 0, tweetsScanned: 0, errorsCount: 0 };
+  const pendingViralCount = statusData?.pendingViralCount || 0;
+  const originalPostsToday = statusData?.originalPostsTodayCount || 0;
   const logs = logsData?.logs || [];
   const posts = postsData?.posts || [];
-  const dailyLimit = configData?.dailyReplyLimit || 30;
+  const dailyLimit = configData?.dailyReplyLimit || 40;
   const replyProgress = Math.min((todayStats.repliesPosted / dailyLimit) * 100, 100);
 
   const chartData = [...(statsData?.stats || [])].reverse().map(s => ({
@@ -161,9 +163,11 @@ export default function Dashboard() {
     errors: s.errorsCount || 0,
   }));
 
-  const safetyScore = Math.max(0, 100 - (todayStats.errorsCount * 10) - (replyProgress > 90 ? 20 : 0));
-  const safetyColor = safetyScore >= 80 ? "text-green-400" : safetyScore >= 50 ? "text-yellow-400" : "text-red-400";
-  const safetyLabel = safetyScore >= 80 ? "Safe" : safetyScore >= 50 ? "Caution" : "At Risk";
+  // Only deduct for errors above 3 (minor failures are normal noise)
+  const excessErrors = Math.max(0, todayStats.errorsCount - 3);
+  const safetyScore = Math.max(0, 100 - excessErrors * 5 - (replyProgress > 95 ? 10 : 0));
+  const safetyColor = safetyScore >= 90 ? "text-green-400" : safetyScore >= 60 ? "text-yellow-400" : "text-red-400";
+  const safetyLabel = safetyScore >= 90 ? "Safe" : safetyScore >= 60 ? "Caution" : "At Risk";
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6 pb-12">
@@ -306,8 +310,15 @@ export default function Dashboard() {
                 <Pencil className="w-4 h-4" />
               </div>
             </div>
-            <h3 className="text-3xl font-display font-bold text-foreground">{posts.filter(p => p.status === "posted").length}</h3>
-            <p className="text-[10px] text-muted-foreground mt-3 border-t border-border pt-2">Viral-triggered thought leadership</p>
+            <h3 className="text-3xl font-display font-bold text-foreground">{originalPostsToday}</h3>
+            <div className="mt-3 border-t border-border pt-2 flex items-center justify-between">
+              <p className="text-[10px] text-muted-foreground">Today (max 2/day)</p>
+              {pendingViralCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/20">
+                  <Zap className="w-2.5 h-2.5" /> {pendingViralCount} queued
+                </span>
+              )}
+            </div>
           </CardContent>
         </Card>
 

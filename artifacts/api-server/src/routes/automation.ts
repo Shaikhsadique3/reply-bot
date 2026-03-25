@@ -107,13 +107,15 @@ router.post("/stop", async (req, res) => {
 
 router.get("/status", async (req, res) => {
   try {
-    const status = getEngineStatus();
+    const engineInfo = getEngineStatus();
     const config = await db.select().from(automationConfigTable).limit(1);
     const today = new Date().toISOString().split("T")[0];
     const todayStats = await db.select().from(dailyStatsTable).where(eq(dailyStatsTable.date, today)).limit(1);
 
     res.json({
-      engineStatus: status,
+      engineStatus: engineInfo.status,
+      pendingViralCount: engineInfo.pendingViralCount,
+      originalPostsTodayCount: engineInfo.originalPostsTodayCount,
       config: config[0] || null,
       todayStats: todayStats[0] || { repliesPosted: 0, tweetsScanned: 0, errorsCount: 0 },
     });

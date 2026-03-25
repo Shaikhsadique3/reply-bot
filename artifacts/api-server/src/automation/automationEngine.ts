@@ -565,6 +565,10 @@ export async function stopEngine(): Promise<{ success: boolean; message: string 
   return { success: true, message: "Automation engine stopped" };
 }
 
-export function getEngineStatus(): EngineStatus {
-  return engineStatus;
+export function getEngineStatus(): { status: EngineStatus; pendingViralCount: number; originalPostsTodayCount: number } {
+  return {
+    status: engineStatus,
+    pendingViralCount: pendingViralTweets.length,
+    originalPostsTodayCount,
+  };
 }
