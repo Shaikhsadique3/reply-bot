@@ -524,6 +524,7 @@ async function checkReplyBacks(): Promise<void> {
           status: "posted",
           postedAt: new Date(),
           ourReplyTweetId: result.replyTweetId ?? null,
+          source: "reply_back",
         });
         await incrementDailyStat("repliesPosted");
         replyBackCount++;
@@ -536,6 +537,7 @@ async function checkReplyBacks(): Promise<void> {
           replyContent: reply,
           status: "failed",
           errorMessage: "Reply-back failed",
+          source: "reply_back",
         });
         await incrementDailyStat("errorsCount");
       }

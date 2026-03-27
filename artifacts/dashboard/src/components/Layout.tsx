@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, useLocation } from "wouter";
-import { Activity, Settings, Terminal, ShieldAlert } from "lucide-react";
+import { Activity, Settings, Terminal, ShieldAlert, MessagesSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -8,6 +8,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const navItems = [
     { name: "Dashboard", href: "/", icon: Activity },
+    { name: "Conversations", href: "/conversations", icon: MessagesSquare },
     { name: "Account Setup", href: "/setup", icon: Settings },
   ];
 

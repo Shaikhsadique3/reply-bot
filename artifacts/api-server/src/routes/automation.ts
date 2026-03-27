@@ -217,6 +217,22 @@ router.get("/logs", async (req, res) => {
   }
 });
 
+router.get("/conversations", async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(String(req.query.limit) || "100"), 500);
+    const replyBacks = await db
+      .select()
+      .from(replyLogTable)
+      .where(eq(replyLogTable.source, "reply_back"))
+      .orderBy(desc(replyLogTable.createdAt))
+      .limit(limit);
+    res.json({ conversations: replyBacks, total: replyBacks.length });
+  } catch (err) {
+    req.log.error({ err }, "Error getting conversations");
+    res.status(500).json({ error: "Failed to get conversations" });
+  }
+});
+
 router.get("/stats", async (req, res) => {
   try {
     const stats = await db.select().from(dailyStatsTable).orderBy(desc(dailyStatsTable.date)).limit(30);

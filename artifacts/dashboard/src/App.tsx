@@ -1,4 +1,5 @@
 import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
+import Conversations from "@/pages/Conversations";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -62,6 +63,7 @@ function Router() {
   return (
     <Switch>
       <Route path="/" component={() => <ProtectedRoute component={Dashboard} />} />
+      <Route path="/conversations" component={() => <ProtectedRoute component={Conversations} />} />
       <Route path="/setup" component={() => <ProtectedRoute component={Setup} />} />
       <Route component={NotFound} />
     </Switch>
