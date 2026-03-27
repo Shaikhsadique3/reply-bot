@@ -23,17 +23,18 @@ const queryClient = new QueryClient({
 
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const [location, setLocation] = useLocation();
-  const { data: session, isLoading } = useGetSession();
+  const { data: session, isLoading, isError } = useGetSession();
 
   const isConnected = session?.hasSession && (session as any)?.sessionValid;
 
   useEffect(() => {
     // Only redirect to /setup when there is no session at all and the user is on a protected page
-    if (!isLoading && session && !session.hasSession && location !== "/setup") {
+    // isError (API unreachable) also means no session — redirect to setup
+    if (!isLoading && (isError || (session && !session.hasSession)) && location !== "/setup") {
       setLocation("/setup");
     }
     // Do NOT redirect away from /setup when connected — let Setup.tsx show the account info
-  }, [session, isLoading, location, setLocation]);
+  }, [session, isLoading, isError, location, setLocation]);
 
   if (isLoading) {
     return (
@@ -43,6 +44,9 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
       </div>
     );
   }
+
+  // API error = treat as no session (server may be starting up or not deployed)
+  if (isError && location !== "/setup") return null;
 
   // Prevent flash of content during redirect (only block if truly no session and not on setup)
   if (!session?.hasSession && location !== "/setup") return null;

@@ -65,8 +65,8 @@ router.get("/session", async (req, res) => {
       xAvatarUrl: sessions[0].xAvatarUrl,
     });
   } catch (err) {
-    req.log.error({ err }, "Error checking session");
-    res.status(500).json({ error: "Failed to check session" });
+    req.log.error({ err }, "Error checking session — DB may not be ready yet");
+    res.json({ hasSession: false, message: "Database unavailable" });
   }
 });
 
