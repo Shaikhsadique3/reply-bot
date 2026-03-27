@@ -40,8 +40,10 @@ export async function ensureSchema(): Promise<void> {
         status TEXT NOT NULL DEFAULT 'pending',
         error_message TEXT,
         posted_at TIMESTAMP,
+        our_reply_tweet_id TEXT,
         created_at TIMESTAMP DEFAULT NOW()
       );
+      ALTER TABLE reply_logs ADD COLUMN IF NOT EXISTS our_reply_tweet_id TEXT;
 
       CREATE TABLE IF NOT EXISTS daily_stats (
         id SERIAL PRIMARY KEY,

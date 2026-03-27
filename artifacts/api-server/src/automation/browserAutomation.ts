@@ -519,9 +519,32 @@ export async function likeTweet(tweetUrl: string): Promise<boolean> {
   }
 }
 
-export async function postReply(tweetUrl: string, replyText: string): Promise<boolean> {
+export interface PostReplyResult {
+  success: boolean;
+  replyTweetId?: string;
+}
+
+export async function postReply(tweetUrl: string, replyText: string): Promise<PostReplyResult> {
   const context = await getContext();
   const page = await context.newPage();
+  let capturedReplyTweetId: string | undefined;
+
+  // Intercept X's CreateTweet GraphQL response to capture our reply's tweet ID
+  await page.route("**/graphql/**/CreateTweet*", async (route) => {
+    const response = await route.fetch();
+    try {
+      const json = await response.json();
+      const result =
+        json?.data?.create_tweet?.tweet_results?.result ||
+        json?.data?.create_tweet?.tweet_result?.result;
+      const id = result?.rest_id || result?.legacy?.id_str;
+      if (id) {
+        capturedReplyTweetId = id;
+        logger.debug({ capturedReplyTweetId }, "Captured our reply tweet ID");
+      }
+    } catch {}
+    await route.fulfill({ response });
+  });
 
   try {
     logger.info({ tweetUrl }, "Opening tweet to reply");
@@ -539,7 +562,7 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     if (!replyButton) {
       logger.warn({ tweetUrl }, "Reply button not found");
       await page.close();
-      return false;
+      return { success: false };
     }
 
     await replyButton.click();
@@ -549,7 +572,7 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     if (!replyInput) {
       logger.warn({ tweetUrl }, "Reply input not found");
       await page.close();
-      return false;
+      return { success: false };
     }
 
     await replyInput.click();
@@ -566,19 +589,19 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<bo
     if (!submitButton) {
       logger.warn({ tweetUrl }, "Submit button not found");
       await page.close();
-      return false;
+      return { success: false };
     }
 
     await submitButton.click();
     await randomDelay(3000, 5000);
 
-    logger.info({ tweetUrl }, "Reply posted successfully");
+    logger.info({ tweetUrl, replyTweetId: capturedReplyTweetId }, "Reply posted successfully");
     await page.close();
-    return true;
+    return { success: true, replyTweetId: capturedReplyTweetId };
   } catch (err) {
     logger.error({ err, tweetUrl }, "Error posting reply");
     await page.close().catch(() => {});
-    return false;
+    return { success: false };
   }
 }
 

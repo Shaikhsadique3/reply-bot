@@ -38,6 +38,7 @@ export const replyLogTable = pgTable("reply_logs", {
   status: text("status").notNull().default("pending"),
   errorMessage: text("error_message"),
   postedAt: timestamp("posted_at"),
+  ourReplyTweetId: text("our_reply_tweet_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 

@@ -23,6 +23,8 @@ let viralTriggeredTweetIds: Set<string> = new Set();
 let lastOriginalPostTime: number = 0;
 let originalPostsTodayCount: number = 0;
 let originalPostsDate: string = "";
+// Tracks tweet IDs of OUR own posted replies — used to detect reply-backs
+let ourReplyTweetIds: Set<string> = new Set();
 
 let pendingViralTweets: Tweet[] = [];
 
@@ -70,12 +72,21 @@ async function loadRepliedIdsFromDb(): Promise<void> {
     // For duplicate-reply prevention: load last 7 days of replied tweet IDs
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const recentReplies = await db
-      .select({ tweetId: replyLogTable.tweetId, tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt })
+      .select({
+        tweetId: replyLogTable.tweetId,
+        tweetAuthor: replyLogTable.tweetAuthor,
+        postedAt: replyLogTable.postedAt,
+        ourReplyTweetId: replyLogTable.ourReplyTweetId,
+      })
       .from(replyLogTable)
       .where(gte(replyLogTable.createdAt, sevenDaysAgo))
       .orderBy(desc(replyLogTable.createdAt));
     for (const row of recentReplies) {
       repliedTweetIds.add(row.tweetId);
+      // Rebuild our own reply tweet IDs so reply-back detection works across restarts
+      if (row.ourReplyTweetId) {
+        ourReplyTweetIds.add(row.ourReplyTweetId);
+      }
     }
 
     // For author cooldown: load only last 72h (the exact cooldown window) — no count limit
@@ -97,8 +108,8 @@ async function loadRepliedIdsFromDb(): Promise<void> {
     }
 
     logger.info(
-      { tweetIdCount: repliedTweetIds.size, authorCooldownCount: repliedAuthors.size },
-      "Loaded replied tweet IDs (7d) and author cooldowns (72h) from DB"
+      { tweetIdCount: repliedTweetIds.size, authorCooldownCount: repliedAuthors.size, ourReplyCount: ourReplyTweetIds.size },
+      "Loaded replied tweet IDs (7d), author cooldowns (72h), and our reply tweet IDs from DB"
     );
   } catch (err) {
     logger.error({ err }, "Failed to load replied IDs from DB");
@@ -328,10 +339,18 @@ async function runOneCycle() {
       await new Promise((res) => setTimeout(res, Math.floor(Math.random() * 5000 + 3000)));
     }
 
-    const success = await postReply(tweet.url, reply);
+    const result = await postReply(tweet.url, reply);
 
-    if (success) {
+    if (result.success) {
       markAuthorReplied(tweet.author);
+      // Track our reply's tweet ID for reply-back detection
+      if (result.replyTweetId) {
+        ourReplyTweetIds.add(result.replyTweetId);
+        if (ourReplyTweetIds.size > 5000) {
+          const arr = Array.from(ourReplyTweetIds);
+          ourReplyTweetIds = new Set(arr.slice(-2000));
+        }
+      }
       await db.insert(replyLogTable).values({
         tweetId: tweet.id,
         tweetAuthor: tweet.author,
@@ -339,9 +358,10 @@ async function runOneCycle() {
         replyContent: reply,
         status: "posted",
         postedAt: new Date(),
+        ourReplyTweetId: result.replyTweetId ?? null,
       });
       await incrementDailyStat("repliesPosted");
-      logger.info({ tweetId: tweet.id }, "Reply posted ✓");
+      logger.info({ tweetId: tweet.id, ourReplyTweetId: result.replyTweetId }, "Reply posted ✓");
     } else {
       await db.insert(replyLogTable).values({
         tweetId: tweet.id,
@@ -450,35 +470,52 @@ async function checkReplyBacks(): Promise<void> {
       if (notificationRepliedIds.has(mention.id)) continue;
       if (repliedTweetIds.has(mention.id)) continue;
 
+      // Core filter: only reply if this mention is a direct reply to one of OUR tweets
+      const isReplyToOurTweet = mention.replyToTweetId && ourReplyTweetIds.has(mention.replyToTweetId);
+      if (!isReplyToOurTweet) {
+        logger.debug(
+          { mentionId: mention.id, replyToTweetId: mention.replyToTweetId },
+          "Skipping mention — not a reply to our tweet"
+        );
+        continue;
+      }
+
       // Skip if mention author is still on cooldown
       if (isAuthorOnCooldown(mention.author)) {
         logger.debug({ author: mention.author }, "Skipping mention — author on cooldown");
         continue;
       }
 
-      // Look up context from our most recent reply to this author (best-effort)
+      // Look up context: find the exact reply log row whose ourReplyTweetId matches
       let originalContext: string | undefined;
       try {
         const originalLog = await db
           .select({ tweetContent: replyLogTable.tweetContent, replyContent: replyLogTable.replyContent })
           .from(replyLogTable)
-          .where(eq(replyLogTable.tweetAuthor, mention.author))
+          .where(eq(replyLogTable.ourReplyTweetId, mention.replyToTweetId!))
           .orderBy(desc(replyLogTable.createdAt))
           .limit(1);
         if (originalLog.length > 0) {
-          originalContext = `${originalLog[0].tweetContent} ${originalLog[0].replyContent}`;
+          originalContext = `Original tweet: ${originalLog[0].tweetContent}\nOur reply: ${originalLog[0].replyContent}`;
         }
       } catch {}
 
       const reply = generateConversationReply(mention.content, originalContext);
 
-      logger.info({ mentionId: mention.id, author: mention.author }, "Replying back to conversation");
-      const success = await postReply(mention.url, reply);
+      logger.info(
+        { mentionId: mention.id, author: mention.author, replyToTweetId: mention.replyToTweetId },
+        "Replying back to conversation on our tweet"
+      );
+      const result = await postReply(mention.url, reply);
 
       notificationRepliedIds.add(mention.id);
       repliedTweetIds.add(mention.id);
 
-      if (success) {
+      if (result.success) {
+        // Track this reply-back's own tweet ID as well
+        if (result.replyTweetId) {
+          ourReplyTweetIds.add(result.replyTweetId);
+        }
         await db.insert(replyLogTable).values({
           tweetId: mention.id,
           tweetAuthor: mention.author,
@@ -486,10 +523,11 @@ async function checkReplyBacks(): Promise<void> {
           replyContent: reply,
           status: "posted",
           postedAt: new Date(),
+          ourReplyTweetId: result.replyTweetId ?? null,
         });
         await incrementDailyStat("repliesPosted");
         replyBackCount++;
-        logger.info({ mentionId: mention.id }, "Reply-back posted ✓");
+        logger.info({ mentionId: mention.id, ourReplyTweetId: result.replyTweetId }, "Reply-back posted ✓");
       } else {
         await db.insert(replyLogTable).values({
           tweetId: mention.id,
@@ -512,7 +550,7 @@ async function checkReplyBacks(): Promise<void> {
       notificationRepliedIds = new Set(arr.slice(-1000));
     }
 
-    logger.info({ replyBackCount }, "Reply-back check complete");
+    logger.info({ replyBackCount, trackedOurReplies: ourReplyTweetIds.size }, "Reply-back check complete");
   } catch (err) {
     logger.error({ err }, "Error in reply-back check");
   }
