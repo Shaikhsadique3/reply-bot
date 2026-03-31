@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { Layout } from "@/components/Layout";
 import Setup from "@/pages/Setup";
 import Dashboard from "@/pages/Dashboard";
+import MyProduct from "@/pages/MyProduct";
 import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient({
@@ -64,6 +65,7 @@ function Router() {
     <Switch>
       <Route path="/" component={() => <ProtectedRoute component={Dashboard} />} />
       <Route path="/conversations" component={() => <ProtectedRoute component={Conversations} />} />
+      <Route path="/my-product" component={() => <ProtectedRoute component={MyProduct} />} />
       <Route path="/setup" component={() => <ProtectedRoute component={Setup} />} />
       <Route component={NotFound} />
     </Switch>

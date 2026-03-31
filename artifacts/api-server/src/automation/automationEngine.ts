@@ -1,10 +1,10 @@
 import { db } from "@workspace/db";
-import { automationConfigTable, replyLogTable, dailyStatsTable, originalPostsTable } from "@workspace/db/schema";
+import { automationConfigTable, replyLogTable, dailyStatsTable, originalPostsTable, productProfileTable } from "@workspace/db/schema";
 import { eq, desc, gte } from "drizzle-orm";
 import { logger } from "../lib/logger";
 import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, postTweet, likeTweet, scrapeNotifications } from "./browserAutomation";
 import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
-import { generateReplyWithContext, generateConversationReply, generateViralPost } from "./replyGenerator";
+import { generateReplyWithContext, generateConversationReply, generateViralPost, ProductContext } from "./replyGenerator";
 
 type EngineStatus = "idle" | "running" | "stopping" | "error";
 
@@ -331,7 +331,20 @@ async function runOneCycle() {
     const tweet = toReply[i];
     repliedTweetIds.add(tweet.id);
 
-    const reply = generateReplyWithContext(tweet);
+    let productCtx: ProductContext | undefined;
+    try {
+      const profiles = await db.select().from(productProfileTable).limit(1);
+      if (profiles.length > 0 && profiles[0].promotionEnabled) {
+        productCtx = {
+          name: profiles[0].name,
+          description: profiles[0].description,
+          benefits: profiles[0].benefits,
+          useCases: profiles[0].useCases,
+          targetAudience: profiles[0].targetAudience,
+        };
+      }
+    } catch { }
+    const reply = generateReplyWithContext(tweet, productCtx);
     logger.info({ tweetId: tweet.id, author: tweet.author }, "Attempting reply");
 
     if (tweet.url && Math.random() < 0.4) {

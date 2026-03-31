@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable, originalPostsTable } from "@workspace/db/schema";
+import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable, originalPostsTable, productProfileTable } from "@workspace/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { saveCredentials, saveTokenManually, saveXProfile } from "../automation/sessionManager";
 import { loginToX, closeBrowser } from "../automation/browserAutomation";
@@ -251,6 +251,51 @@ router.get("/posts", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Error getting original posts");
     res.status(500).json({ error: "Failed to get posts" });
+  }
+});
+
+router.get("/product-profile", async (req, res) => {
+  try {
+    const profiles = await db.select().from(productProfileTable).limit(1);
+    res.json(profiles[0] || null);
+  } catch (err) {
+    req.log.error({ err }, "Error getting product profile");
+    res.status(500).json({ error: "Failed to get product profile" });
+  }
+});
+
+router.put("/product-profile", async (req, res) => {
+  const schema = z.object({
+    name: z.string().min(1, "Product name is required"),
+    description: z.string().min(1, "Description is required"),
+    benefits: z.string().min(1, "Benefits are required"),
+    useCases: z.string().min(1, "Use cases are required"),
+    targetAudience: z.string().min(1, "Target audience is required"),
+    promotionEnabled: z.boolean().optional(),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
+    return;
+  }
+
+  try {
+    const existing = await db.select().from(productProfileTable).limit(1);
+    if (existing.length === 0) {
+      const inserted = await db.insert(productProfileTable).values(parsed.data).returning();
+      res.json(inserted[0]);
+    } else {
+      const updated = await db
+        .update(productProfileTable)
+        .set({ ...parsed.data, updatedAt: new Date() })
+        .where(eq(productProfileTable.id, existing[0].id))
+        .returning();
+      res.json(updated[0]);
+    }
+  } catch (err) {
+    req.log.error({ err }, "Error saving product profile");
+    res.status(500).json({ error: "Failed to save product profile" });
   }
 });
 

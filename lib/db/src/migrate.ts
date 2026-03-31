@@ -65,6 +65,18 @@ export async function ensureSchema(): Promise<void> {
         posted_at TIMESTAMP,
         created_at TIMESTAMP DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS product_profile (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        benefits TEXT NOT NULL,
+        use_cases TEXT NOT NULL,
+        target_audience TEXT NOT NULL,
+        promotion_enabled BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
     `);
     console.log("[db-migrate] Database schema ensured — all tables exist");
   } catch (err) {

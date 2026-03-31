@@ -1,5 +1,13 @@
 import { Tweet } from "./tweetFilter";
 
+export interface ProductContext {
+  name: string;
+  description: string;
+  benefits: string;
+  useCases: string;
+  targetAudience: string;
+}
+
 const REPLY_TEMPLATES = {
   churn: [
     "Churn is almost always an onboarding problem in disguise. Users churn when they never got to the 'aha moment'. What does your first-session flow look like?",
@@ -83,10 +91,43 @@ function pickRandom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-export function generateReplyWithContext(tweet: Tweet): string {
+const SOFT_PROMOTION_PATTERNS = [
+  (name: string, benefit: string) => `(Tools like ${name} help with exactly this — ${benefit.split('.')[0].toLowerCase()}.)`,
+  (name: string, benefit: string) => `For what it's worth, ${name} was built to tackle this — ${benefit.split('.')[0].toLowerCase()}.`,
+  (name: string, _benefit: string) => `Something like ${name} can help automate this whole piece if you're looking to scale.`,
+  (name: string, benefit: string) => `Worth noting — ${name} addresses this: ${benefit.split('.')[0].toLowerCase()}.`,
+  (name: string, _benefit: string) => `${name} is specifically designed for this kind of problem if you ever want a ready-built solution.`,
+];
+
+function isProductRelevant(tweetContent: string, product: ProductContext): boolean {
+  const lower = tweetContent.toLowerCase();
+  const combined = `${product.description} ${product.benefits} ${product.useCases} ${product.targetAudience}`.toLowerCase();
+  const productKeywords = combined
+    .split(/[\s,.\n]+/)
+    .filter((w) => w.length > 4)
+    .slice(0, 40);
+
+  const matches = productKeywords.filter((kw) => lower.includes(kw));
+  return matches.length >= 2;
+}
+
+function buildSoftMention(product: ProductContext): string {
+  const firstBenefit = product.benefits.split(/[\n,]+/)[0]?.trim() || product.description;
+  const pattern = pickRandom(SOFT_PROMOTION_PATTERNS);
+  return pattern(product.name, firstBenefit);
+}
+
+export function generateReplyWithContext(tweet: Tweet, product?: ProductContext): string {
   const category = detectTweetCategory(tweet.content);
   const templates = REPLY_TEMPLATES[category];
-  return pickRandom(templates);
+  const baseReply = pickRandom(templates);
+
+  if (product && isProductRelevant(tweet.content, product)) {
+    const mention = buildSoftMention(product);
+    return `${baseReply}\n\n${mention}`;
+  }
+
+  return baseReply;
 }
 
 // Legacy export kept for compatibility

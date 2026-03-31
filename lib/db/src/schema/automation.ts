@@ -63,9 +63,22 @@ export const originalPostsTable = pgTable("original_posts", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+export const productProfileTable = pgTable("product_profile", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  benefits: text("benefits").notNull(),
+  useCases: text("use_cases").notNull(),
+  targetAudience: text("target_audience").notNull(),
+  promotionEnabled: boolean("promotion_enabled").default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 export const insertXSessionSchema = createInsertSchema(xSessionTable).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertConfigSchema = createInsertSchema(automationConfigTable).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertReplyLogSchema = createInsertSchema(replyLogTable).omit({ id: true, createdAt: true });
+export const insertProductProfileSchema = createInsertSchema(productProfileTable).omit({ id: true, createdAt: true, updatedAt: true });
 
 export type XSession = typeof xSessionTable.$inferSelect;
 export type InsertXSession = z.infer<typeof insertXSessionSchema>;
@@ -75,3 +88,5 @@ export type ReplyLog = typeof replyLogTable.$inferSelect;
 export type InsertReplyLog = z.infer<typeof insertReplyLogSchema>;
 export type DailyStats = typeof dailyStatsTable.$inferSelect;
 export type OriginalPost = typeof originalPostsTable.$inferSelect;
+export type ProductProfile = typeof productProfileTable.$inferSelect;
+export type InsertProductProfile = z.infer<typeof insertProductProfileSchema>;
