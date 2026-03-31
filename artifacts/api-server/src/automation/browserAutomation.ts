@@ -554,9 +554,9 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
     });
 
     // Wait for the tweet page to fully render
-    await randomDelay(3000, 5000);
+    await randomDelay(4000, 6000);
     await humanScroll(page);
-    await randomDelay(1000, 2000);
+    await randomDelay(1500, 2500);
 
     // Check for reply restrictions — some tweets restrict who can reply
     const replyRestricted = await page.$('[data-testid="replyRestrictions"]').catch(() => null);
@@ -566,11 +566,25 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
       return { success: false };
     }
 
-    // Try to find and click the inline reply textarea first (tweet detail page shows it directly)
-    let replyInput = await page.$('[data-testid="tweetTextarea_0"]').catch(() => null);
+    // Helper: find the reply textarea using multiple selectors
+    const findReplyInput = async () => {
+      const selectors = [
+        '[data-testid="tweetTextarea_0"]',
+        '[data-testid="tweetTextarea_0root"] div[contenteditable="true"]',
+        'div[contenteditable="true"][role="textbox"]',
+      ];
+      for (const sel of selectors) {
+        const el = await page.$(sel).catch(() => null);
+        if (el) return el;
+      }
+      return null;
+    };
+
+    // Try to find inline reply textarea first (tweet detail shows it directly)
+    let replyInput = await findReplyInput();
 
     if (!replyInput) {
-      // Fall back to clicking the reply button first
+      // Click the reply button to open the reply dialog
       const replyButton = await page.$('[data-testid="reply"]').catch(() => null);
       if (!replyButton) {
         logger.warn({ tweetUrl }, "Reply button not found — tweet may have restricted replies");
@@ -578,86 +592,85 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
         return { success: false };
       }
       await replyButton.click();
-      await randomDelay(1500, 2500);
-      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 12000 }).catch(() => null);
+      await randomDelay(2000, 3000);
+      // Wait up to 20 seconds for the textarea to appear
+      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 20000 }).catch(() => null);
+      if (!replyInput) {
+        // One more retry — click reply button again
+        logger.warn({ tweetUrl }, "Reply textarea not appeared, retrying reply button click");
+        await replyButton.click().catch(() => {});
+        await randomDelay(2500, 3500);
+        replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
+      }
     }
 
     if (!replyInput) {
-      logger.warn({ tweetUrl }, "Reply input not found after clicking reply button");
+      logger.warn({ tweetUrl }, "Reply input not found after multiple attempts");
       await page.close();
       return { success: false };
     }
 
-    // Click to focus the input
+    // Click to focus the textarea
     await replyInput.click();
-    await randomDelay(500, 900);
+    await randomDelay(600, 1000);
 
-    // Use clipboard paste for reliable text entry into X's contenteditable div
-    await page.evaluate((text) => {
-      const el = document.querySelector('[data-testid="tweetTextarea_0"]') as HTMLElement;
-      if (el) el.focus();
-      // Dispatch input event to activate the editor
-      document.execCommand("insertText", false, text);
-    }, replyText);
-
-    await randomDelay(800, 1500);
-
-    // Verify text was actually entered — if not, fall back to keyboard.type
-    const enteredText = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="tweetTextarea_0"]');
-      return el?.textContent?.trim() || "";
-    });
-
-    if (!enteredText || enteredText.length < 5) {
-      logger.warn({ tweetUrl }, "execCommand paste failed, falling back to keyboard.type");
-      // Clear and retry with keyboard
-      await page.keyboard.press("Control+a");
-      await randomDelay(200, 400);
-      await page.keyboard.press("Delete");
-      await randomDelay(300, 500);
-      await replyInput.click();
-      await randomDelay(300, 500);
-      // Type character by character with human-like delays
-      for (const char of replyText) {
+    // Type the reply word by word with human-like pauses between words
+    const words = replyText.split(" ");
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      // Type each character of the word
+      for (const char of word) {
         await page.keyboard.type(char);
-        await randomDelay(30, 100);
+        await randomDelay(40, 130);
       }
-      await randomDelay(800, 1500);
+      // Add space between words (except after last word)
+      if (i < words.length - 1) {
+        await page.keyboard.type(" ");
+        // Occasional slightly longer pause between words (natural typing rhythm)
+        await randomDelay(80, 220);
+      }
     }
 
-    // Wait up to 8 seconds for the submit button to become enabled
+    await randomDelay(1200, 2000);
+
+    // Find submit button — X uses different selectors for inline vs modal reply
+    const SUBMIT_SELECTORS = [
+      '[data-testid="tweetButtonInline"]',
+      '[data-testid="tweetButton"]',
+    ];
+
     let submitButton = null;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      submitButton = await page.$('[data-testid="tweetButton"]').catch(() => null);
-      if (submitButton) {
-        const isDisabled = await submitButton.evaluate((el: Element) =>
-          (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"
-        );
-        if (!isDisabled) break;
+    // Poll up to 10 seconds for an enabled submit button
+    for (let attempt = 0; attempt < 10; attempt++) {
+      for (const sel of SUBMIT_SELECTORS) {
+        const btn = await page.$(sel).catch(() => null);
+        if (btn) {
+          const disabled = await btn.evaluate((el: Element) =>
+            (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"
+          ).catch(() => true);
+          if (!disabled) {
+            submitButton = btn;
+            break;
+          }
+        }
       }
+      if (submitButton) break;
       await randomDelay(900, 1100);
     }
 
     if (!submitButton) {
-      logger.warn({ tweetUrl }, "Submit button not found");
-      await page.close();
-      return { success: false };
-    }
-
-    const isDisabled = await submitButton.evaluate((el: Element) =>
-      (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"
-    );
-
-    if (isDisabled) {
-      // Try Ctrl+Enter as fallback submission
-      logger.warn({ tweetUrl }, "Submit button disabled — trying Ctrl+Enter fallback");
+      // Final fallback: try Ctrl+Enter
+      logger.warn({ tweetUrl }, "Submit button not found or disabled — trying Ctrl+Enter");
       await replyInput.click();
-      await randomDelay(300, 500);
+      await randomDelay(400, 600);
       await page.keyboard.press("Control+Enter");
-    } else {
-      await submitButton.click();
+      await randomDelay(3000, 5000);
+      logger.info({ tweetUrl }, "Reply submitted via Ctrl+Enter fallback");
+      await page.close();
+      return { success: true, replyTweetId: capturedReplyTweetId };
     }
 
+    await submitButton.click();
     await randomDelay(3000, 5000);
 
     logger.info({ tweetUrl, replyTweetId: capturedReplyTweetId }, "Reply posted successfully");
