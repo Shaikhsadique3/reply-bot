@@ -555,10 +555,8 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
 
     // Wait for the tweet page to fully render
     await randomDelay(4000, 6000);
-    await humanScroll(page);
-    await randomDelay(1500, 2500);
 
-    // Check for reply restrictions — some tweets restrict who can reply
+    // Check for reply restrictions on main tweet
     const replyRestricted = await page.$('[data-testid="replyRestrictions"]').catch(() => null);
     if (replyRestricted) {
       logger.warn({ tweetUrl }, "Tweet has reply restrictions — skipping");
@@ -566,82 +564,95 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
       return { success: false };
     }
 
-    // Helper: find the reply textarea using multiple selectors
-    const findReplyInput = async () => {
-      const selectors = [
-        '[data-testid="tweetTextarea_0"]',
-        '[data-testid="tweetTextarea_0root"] div[contenteditable="true"]',
-        'div[contenteditable="true"][role="textbox"]',
-      ];
-      for (const sel of selectors) {
-        const el = await page.$(sel).catch(() => null);
-        if (el) return el;
-      }
-      return null;
-    };
+    // Find the FIRST article on the page (the main tweet we want to reply to)
+    // and click its specific reply button — this avoids accidentally
+    // targeting the global compose box or a different tweet in the thread
+    const mainTweetArticle = await page.$('article[data-testid="tweet"]').catch(() => null);
+    if (!mainTweetArticle) {
+      logger.warn({ tweetUrl }, "Main tweet article not found — page may not have loaded");
+      await page.close();
+      return { success: false };
+    }
 
-    // Try to find inline reply textarea first (tweet detail shows it directly)
-    let replyInput = await findReplyInput();
+    // Find the reply button within the main tweet article
+    const replyButton = await mainTweetArticle.$('[data-testid="reply"]').catch(() => null);
+    if (!replyButton) {
+      logger.warn({ tweetUrl }, "Reply button not found on main tweet — may be restricted");
+      await page.close();
+      return { success: false };
+    }
 
-    if (!replyInput) {
-      // Click the reply button to open the reply dialog
-      const replyButton = await page.$('[data-testid="reply"]').catch(() => null);
-      if (!replyButton) {
-        logger.warn({ tweetUrl }, "Reply button not found — tweet may have restricted replies");
-        await page.close();
-        return { success: false };
-      }
-      await replyButton.click();
-      await randomDelay(2000, 3000);
-      // Wait up to 20 seconds for the textarea to appear
-      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 20000 }).catch(() => null);
-      if (!replyInput) {
-        // One more retry — click reply button again
-        logger.warn({ tweetUrl }, "Reply textarea not appeared, retrying reply button click");
-        await replyButton.click().catch(() => {});
-        await randomDelay(2500, 3500);
-        replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
-      }
+    logger.info({ tweetUrl }, "Clicking reply button on main tweet");
+    await replyButton.click();
+    await randomDelay(2500, 3500);
+
+    // After clicking reply, X either opens a modal dialog or expands an inline textarea
+    // Check for a modal dialog first (more reliable — separate from other textareas)
+    let replyInput = null;
+
+    const dialog = await page.$('[role="dialog"]').catch(() => null);
+    if (dialog) {
+      logger.info({ tweetUrl }, "Reply modal dialog opened");
+      replyInput = await dialog.$('[data-testid="tweetTextarea_0"]').catch(() => null);
     }
 
     if (!replyInput) {
-      logger.warn({ tweetUrl }, "Reply input not found after multiple attempts");
+      // No modal — look for inline reply textarea that appeared after button click
+      // Wait up to 15s for it to appear
+      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
+    }
+
+    if (!replyInput) {
+      // Retry: click reply button once more
+      logger.warn({ tweetUrl }, "Reply textarea not found, retrying reply button click");
+      await replyButton.click().catch(() => {});
+      await randomDelay(3000, 4000);
+      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
+    }
+
+    if (!replyInput) {
+      logger.warn({ tweetUrl }, "Reply input not found after multiple attempts — skipping");
       await page.close();
       return { success: false };
     }
 
     // Click to focus the textarea
     await replyInput.click();
-    await randomDelay(600, 1000);
+    await randomDelay(700, 1200);
 
-    // Type the reply word by word with human-like pauses between words
+    // Verify we're in a reply context — the textarea should be empty
+    // and the page title or URL should still be the tweet detail page
+    const currentUrl = page.url();
+    if (!currentUrl.includes("/status/")) {
+      logger.warn({ tweetUrl, currentUrl }, "Page navigated away — aborting reply");
+      await page.close();
+      return { success: false };
+    }
+
+    // Type the reply word by word with human-like pauses (never paste)
     const words = replyText.split(" ");
     for (let i = 0; i < words.length; i++) {
       const word = words[i];
-      // Type each character of the word
       for (const char of word) {
         await page.keyboard.type(char);
-        await randomDelay(40, 130);
+        await randomDelay(45, 140);
       }
-      // Add space between words (except after last word)
       if (i < words.length - 1) {
         await page.keyboard.type(" ");
-        // Occasional slightly longer pause between words (natural typing rhythm)
-        await randomDelay(80, 220);
+        await randomDelay(90, 250);
       }
     }
 
-    await randomDelay(1200, 2000);
+    await randomDelay(1500, 2500);
 
-    // Find submit button — X uses different selectors for inline vs modal reply
+    // Find submit button — try inline first, then modal button
     const SUBMIT_SELECTORS = [
       '[data-testid="tweetButtonInline"]',
       '[data-testid="tweetButton"]',
     ];
 
     let submitButton = null;
-    // Poll up to 10 seconds for an enabled submit button
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
       for (const sel of SUBMIT_SELECTORS) {
         const btn = await page.$(sel).catch(() => null);
         if (btn) {
@@ -650,28 +661,23 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
           ).catch(() => true);
           if (!disabled) {
             submitButton = btn;
+            logger.info({ tweetUrl, selector: sel }, "Submit button found and enabled");
             break;
           }
         }
       }
       if (submitButton) break;
-      await randomDelay(900, 1100);
+      await randomDelay(800, 1000);
     }
 
     if (!submitButton) {
-      // Final fallback: try Ctrl+Enter
-      logger.warn({ tweetUrl }, "Submit button not found or disabled — trying Ctrl+Enter");
-      await replyInput.click();
-      await randomDelay(400, 600);
-      await page.keyboard.press("Control+Enter");
-      await randomDelay(3000, 5000);
-      logger.info({ tweetUrl }, "Reply submitted via Ctrl+Enter fallback");
+      logger.warn({ tweetUrl }, "Submit button not found or still disabled — aborting, not using fallback");
       await page.close();
-      return { success: true, replyTweetId: capturedReplyTweetId };
+      return { success: false };
     }
 
     await submitButton.click();
-    await randomDelay(3000, 5000);
+    await randomDelay(4000, 6000);
 
     logger.info({ tweetUrl, replyTweetId: capturedReplyTweetId }, "Reply posted successfully");
     await page.close();
