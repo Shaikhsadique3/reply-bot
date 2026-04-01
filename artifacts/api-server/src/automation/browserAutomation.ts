@@ -553,8 +553,9 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
       timeout: 45000,
     });
 
-    // Wait for the tweet page to fully render
-    await randomDelay(4000, 6000);
+    // Wait for the tweet page to fully render and tweet articles to load
+    await page.waitForSelector('article[data-testid="tweet"]', { timeout: 20000 }).catch(() => null);
+    await randomDelay(2000, 3000);
 
     // Check for reply restrictions on main tweet
     const replyRestricted = await page.$('[data-testid="replyRestrictions"]').catch(() => null);
@@ -564,30 +565,59 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
       return { success: false };
     }
 
-    // Find the FIRST article on the page (the main tweet we want to reply to)
-    // and click its specific reply button — this avoids accidentally
-    // targeting the global compose box or a different tweet in the thread
-    const mainTweetArticle = await page.$('article[data-testid="tweet"]').catch(() => null);
-    if (!mainTweetArticle) {
-      logger.warn({ tweetUrl }, "Main tweet article not found — page may not have loaded");
-      await page.close();
-      return { success: false };
+    // Extract the tweet ID from the URL to find the EXACT article for this tweet
+    // This handles cases where the tweet is a reply (has a parent tweet above it)
+    const tweetIdFromUrl = tweetUrl.split("/status/")[1]?.split("?")[0];
+
+    // Try to find the specific article for this tweet by matching its link href
+    // The tweet article contains an anchor like /username/status/TWEETID
+    let replyButton = null;
+
+    // Strategy 1: find article that contains a link with this tweet's ID
+    if (tweetIdFromUrl) {
+      const allArticles = await page.$$('article[data-testid="tweet"]').catch(() => []);
+      logger.info({ tweetUrl, articleCount: allArticles.length, tweetIdFromUrl }, "Found tweet articles on page");
+      for (const article of allArticles) {
+        const hasLink = await article.$(`a[href*="/status/${tweetIdFromUrl}"]`).catch(() => null);
+        if (hasLink) {
+          replyButton = await article.$('[data-testid="reply"]').catch(() => null);
+          if (replyButton) {
+            logger.info({ tweetUrl }, "Found reply button on target tweet article");
+            break;
+          }
+        }
+      }
     }
 
-    // Find the reply button within the main tweet article
-    const replyButton = await mainTweetArticle.$('[data-testid="reply"]').catch(() => null);
+    // Strategy 2: fall back to the LAST article's reply button
+    // (on tweet detail pages the main tweet is usually the last article before replies start)
     if (!replyButton) {
-      logger.warn({ tweetUrl }, "Reply button not found on main tweet — may be restricted");
+      logger.warn({ tweetUrl }, "Target article not found by ID, trying last article");
+      const allArticles = await page.$$('article[data-testid="tweet"]').catch(() => []);
+      if (allArticles.length > 0) {
+        const lastArticle = allArticles[allArticles.length - 1];
+        replyButton = await lastArticle.$('[data-testid="reply"]').catch(() => null);
+      }
+    }
+
+    // Strategy 3: find any reply button on the page as last resort
+    if (!replyButton) {
+      logger.warn({ tweetUrl }, "Trying any reply button on page as fallback");
+      replyButton = await page.$('[data-testid="reply"]').catch(() => null);
+    }
+
+    if (!replyButton) {
+      logger.warn({ tweetUrl }, "No reply button found anywhere — tweet may have restricted replies");
       await page.close();
       return { success: false };
     }
 
-    logger.info({ tweetUrl }, "Clicking reply button on main tweet");
+    logger.info({ tweetUrl }, "Clicking reply button");
     await replyButton.click();
     await randomDelay(2500, 3500);
 
     // After clicking reply, X either opens a modal dialog or expands an inline textarea
-    // Check for a modal dialog first (more reliable — separate from other textareas)
+    // Check for a modal dialog first (most reliable — textarea is scoped inside dialog)
     let replyInput = null;
 
     const dialog = await page.$('[role="dialog"]').catch(() => null);
@@ -597,13 +627,12 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
     }
 
     if (!replyInput) {
-      // No modal — look for inline reply textarea that appeared after button click
-      // Wait up to 15s for it to appear
+      // No modal — wait for inline reply textarea to appear
       replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
     }
 
     if (!replyInput) {
-      // Retry: click reply button once more
+      // Retry once more
       logger.warn({ tweetUrl }, "Reply textarea not found, retrying reply button click");
       await replyButton.click().catch(() => {});
       await randomDelay(3000, 4000);
