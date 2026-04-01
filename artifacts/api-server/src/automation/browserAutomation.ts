@@ -613,34 +613,86 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
     }
 
     logger.info({ tweetUrl }, "Clicking reply button");
+
+    // New X interface sometimes navigates to /compose/post on reply click.
+    // We listen for that navigation and handle it instead of aborting.
+    let navigatedToCompose = false;
+    const navigationPromise = page.waitForURL("**/compose/post**", { timeout: 5000 })
+      .then(() => { navigatedToCompose = true; })
+      .catch(() => {});
+
     await replyButton.click();
     await randomDelay(2500, 3500);
+    await navigationPromise;
 
-    // After clicking reply, X either opens a modal dialog or expands an inline textarea
-    // Check for a modal dialog first (most reliable — textarea is scoped inside dialog)
+    const currentUrl = page.url();
+    logger.info({ tweetUrl, currentUrl, navigatedToCompose }, "After reply button click");
+
+    // Helper: find the reply textarea with multiple selectors for new and old X interface
+    const findTextarea = async (): Promise<import("playwright").ElementHandle | null> => {
+      const selectors = [
+        '[data-testid="tweetTextarea_0"]',
+        '[data-testid^="tweetTextarea"]',
+        'div[contenteditable="true"][role="textbox"]',
+        'div[contenteditable="true"][data-testid]',
+        'div[contenteditable="true"]',
+      ];
+      for (const sel of selectors) {
+        const el = await page.$(sel).catch(() => null);
+        if (el) {
+          logger.info({ tweetUrl, selector: sel }, "Found reply textarea");
+          return el;
+        }
+      }
+      return null;
+    };
+
     let replyInput = null;
 
-    const dialog = await page.$('[role="dialog"]').catch(() => null);
-    if (dialog) {
-      logger.info({ tweetUrl }, "Reply modal dialog opened");
-      replyInput = await dialog.$('[data-testid="tweetTextarea_0"]').catch(() => null);
+    if (navigatedToCompose) {
+      // New X: page navigated to /compose/post — wait for compose textarea to appear
+      logger.info({ tweetUrl }, "Handling new X compose page for reply");
+      await page.waitForSelector('div[contenteditable="true"]', { timeout: 15000 }).catch(() => null);
+      await randomDelay(1000, 1500);
+      replyInput = await findTextarea();
+    } else {
+      // Old X or modal opened — check dialog first, then page-wide
+      const dialog = await page.$('[role="dialog"]').catch(() => null);
+      if (dialog) {
+        logger.info({ tweetUrl }, "Reply modal/dialog opened");
+        // Try selectors inside dialog first
+        for (const sel of [
+          '[data-testid="tweetTextarea_0"]',
+          '[data-testid^="tweetTextarea"]',
+          'div[contenteditable="true"][role="textbox"]',
+          'div[contenteditable="true"]',
+        ]) {
+          replyInput = await dialog.$(sel).catch(() => null);
+          if (replyInput) {
+            logger.info({ tweetUrl, sel }, "Found textarea inside dialog");
+            break;
+          }
+        }
+      }
+
+      if (!replyInput) {
+        // Wait for inline textarea or compose page
+        await page.waitForSelector('div[contenteditable="true"]', { timeout: 12000 }).catch(() => null);
+        replyInput = await findTextarea();
+      }
+
+      if (!replyInput) {
+        // Final retry: click reply button again
+        logger.warn({ tweetUrl }, "Textarea not found, retrying reply button click");
+        await replyButton.click().catch(() => {});
+        await randomDelay(3000, 4000);
+        await page.waitForSelector('div[contenteditable="true"]', { timeout: 12000 }).catch(() => null);
+        replyInput = await findTextarea();
+      }
     }
 
     if (!replyInput) {
-      // No modal — wait for inline reply textarea to appear
-      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
-    }
-
-    if (!replyInput) {
-      // Retry once more
-      logger.warn({ tweetUrl }, "Reply textarea not found, retrying reply button click");
-      await replyButton.click().catch(() => {});
-      await randomDelay(3000, 4000);
-      replyInput = await page.waitForSelector('[data-testid="tweetTextarea_0"]', { timeout: 15000 }).catch(() => null);
-    }
-
-    if (!replyInput) {
-      logger.warn({ tweetUrl }, "Reply input not found after multiple attempts — skipping");
+      logger.warn({ tweetUrl }, "Reply input not found after all strategies — skipping");
       await page.close();
       return { success: false };
     }
@@ -648,15 +700,6 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
     // Click to focus the textarea
     await replyInput.click();
     await randomDelay(700, 1200);
-
-    // Verify we're in a reply context — the textarea should be empty
-    // and the page title or URL should still be the tweet detail page
-    const currentUrl = page.url();
-    if (!currentUrl.includes("/status/")) {
-      logger.warn({ tweetUrl, currentUrl }, "Page navigated away — aborting reply");
-      await page.close();
-      return { success: false };
-    }
 
     // Type the reply word by word with human-like pauses (never paste)
     const words = replyText.split(" ");
@@ -674,38 +717,54 @@ export async function postReply(tweetUrl: string, replyText: string): Promise<Po
 
     await randomDelay(1500, 2500);
 
-    // Find submit button — try inline first, then modal button
-    const SUBMIT_SELECTORS = [
-      '[data-testid="tweetButtonInline"]',
-      '[data-testid="tweetButton"]',
-    ];
-
-    let submitButton = null;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      for (const sel of SUBMIT_SELECTORS) {
+    // Find submit button — handles both old and new X interface
+    // New X: button with text "Reply" or "Post"
+    // Old X: data-testid="tweetButtonInline" or "tweetButton"
+    const findSubmitButton = async () => {
+      const testIdSelectors = [
+        '[data-testid="tweetButtonInline"]',
+        '[data-testid="tweetButton"]',
+      ];
+      for (const sel of testIdSelectors) {
         const btn = await page.$(sel).catch(() => null);
         if (btn) {
           const disabled = await btn.evaluate((el: Element) =>
             (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"
           ).catch(() => true);
-          if (!disabled) {
-            submitButton = btn;
-            logger.info({ tweetUrl, selector: sel }, "Submit button found and enabled");
-            break;
-          }
+          if (!disabled) return { btn, sel };
         }
       }
-      if (submitButton) break;
+      // New X interface: look for a button containing "Reply" or "Post" text
+      const allButtons = await page.$$('button').catch(() => []);
+      for (const btn of allButtons) {
+        const text = await btn.evaluate((el) => el.textContent?.trim() || "").catch(() => "");
+        if (text === "Reply" || text === "Post") {
+          const disabled = await btn.evaluate((el: Element) =>
+            (el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"
+          ).catch(() => true);
+          if (!disabled) return { btn, sel: `button[text="${text}"]` };
+        }
+      }
+      return null;
+    };
+
+    let submitResult = null;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      submitResult = await findSubmitButton();
+      if (submitResult) {
+        logger.info({ tweetUrl, selector: submitResult.sel }, "Submit button found and enabled");
+        break;
+      }
       await randomDelay(800, 1000);
     }
 
-    if (!submitButton) {
-      logger.warn({ tweetUrl }, "Submit button not found or still disabled — aborting, not using fallback");
+    if (!submitResult) {
+      logger.warn({ tweetUrl }, "Submit button not found or still disabled — aborting");
       await page.close();
       return { success: false };
     }
 
-    await submitButton.click();
+    await submitResult.btn.click();
     await randomDelay(4000, 6000);
 
     logger.info({ tweetUrl, replyTweetId: capturedReplyTweetId }, "Reply posted successfully");
