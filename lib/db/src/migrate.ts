@@ -45,6 +45,7 @@ export async function ensureSchema(): Promise<void> {
       );
       ALTER TABLE reply_logs ADD COLUMN IF NOT EXISTS our_reply_tweet_id TEXT;
       ALTER TABLE reply_logs ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'proactive';
+      ALTER TABLE reply_logs ADD COLUMN IF NOT EXISTS tweet_url TEXT;
 
       CREATE TABLE IF NOT EXISTS daily_stats (
         id SERIAL PRIMARY KEY,

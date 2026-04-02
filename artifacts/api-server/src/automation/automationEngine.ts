@@ -92,14 +92,15 @@ async function loadRepliedIdsFromDb(): Promise<void> {
     // For author cooldown: load only last 72h (the exact cooldown window) — no count limit
     const cooldownWindowStart = new Date(Date.now() - AUTHOR_COOLDOWN_HOURS * 60 * 60 * 1000);
     const cooldownRows = await db
-      .select({ tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt })
+      .select({ tweetAuthor: replyLogTable.tweetAuthor, postedAt: replyLogTable.postedAt, createdAt: replyLogTable.createdAt })
       .from(replyLogTable)
       .where(gte(replyLogTable.createdAt, cooldownWindowStart))
       .orderBy(desc(replyLogTable.createdAt));
     for (const row of cooldownRows) {
-      if (row.postedAt) {
+      // Use postedAt if available, fall back to createdAt (covers pending_manual entries)
+      const ts = row.postedAt ? new Date(row.postedAt).getTime() : row.createdAt ? new Date(row.createdAt).getTime() : null;
+      if (ts) {
         const existingTs = repliedAuthors.get(row.tweetAuthor);
-        const ts = new Date(row.postedAt).getTime();
         // Keep the most recent reply timestamp per author
         if (!existingTs || ts > existingTs) {
           repliedAuthors.set(row.tweetAuthor, ts);
@@ -352,41 +353,17 @@ async function runOneCycle() {
       await new Promise((res) => setTimeout(res, Math.floor(Math.random() * 5000 + 3000)));
     }
 
-    const result = await postReply(tweet.url, reply);
-
-    if (result.success) {
-      markAuthorReplied(tweet.author);
-      // Track our reply's tweet ID for reply-back detection
-      if (result.replyTweetId) {
-        ourReplyTweetIds.add(result.replyTweetId);
-        if (ourReplyTweetIds.size > 5000) {
-          const arr = Array.from(ourReplyTweetIds);
-          ourReplyTweetIds = new Set(arr.slice(-2000));
-        }
-      }
-      await db.insert(replyLogTable).values({
-        tweetId: tweet.id,
-        tweetAuthor: tweet.author,
-        tweetContent: tweet.content.slice(0, 500),
-        replyContent: reply,
-        status: "posted",
-        postedAt: new Date(),
-        ourReplyTweetId: result.replyTweetId ?? null,
-      });
-      await incrementDailyStat("repliesPosted");
-      logger.info({ tweetId: tweet.id, ourReplyTweetId: result.replyTweetId }, "Reply posted ✓");
-    } else {
-      await db.insert(replyLogTable).values({
-        tweetId: tweet.id,
-        tweetAuthor: tweet.author,
-        tweetContent: tweet.content.slice(0, 500),
-        replyContent: reply,
-        status: "failed",
-        errorMessage: "Post failed",
-      });
-      await incrementDailyStat("errorsCount");
-      logger.warn({ tweetId: tweet.id }, "Reply failed");
-    }
+    // Reply is queued for manual posting — do NOT auto-post
+    markAuthorReplied(tweet.author);
+    await db.insert(replyLogTable).values({
+      tweetId: tweet.id,
+      tweetAuthor: tweet.author,
+      tweetContent: tweet.content.slice(0, 500),
+      replyContent: reply,
+      tweetUrl: tweet.url ?? null,
+      status: "pending_manual",
+    });
+    logger.info({ tweetId: tweet.id, author: tweet.author }, "Reply generated and queued for manual posting");
 
     // Short delay between replies within the same cycle (skip after last one)
     if (i < toReply.length - 1 && engineStatus === "running") {
@@ -517,43 +494,24 @@ async function checkReplyBacks(): Promise<void> {
 
       logger.info(
         { mentionId: mention.id, author: mention.author, replyToTweetId: mention.replyToTweetId },
-        "Replying back to conversation on our tweet"
+        "Reply-back generated and queued for manual posting"
       );
-      const result = await postReply(mention.url, reply);
 
       notificationRepliedIds.add(mention.id);
       repliedTweetIds.add(mention.id);
+      markAuthorReplied(mention.author);
 
-      if (result.success) {
-        // Track this reply-back's own tweet ID as well
-        if (result.replyTweetId) {
-          ourReplyTweetIds.add(result.replyTweetId);
-        }
-        await db.insert(replyLogTable).values({
-          tweetId: mention.id,
-          tweetAuthor: mention.author,
-          tweetContent: mention.content.slice(0, 500),
-          replyContent: reply,
-          status: "posted",
-          postedAt: new Date(),
-          ourReplyTweetId: result.replyTweetId ?? null,
-          source: "reply_back",
-        });
-        await incrementDailyStat("repliesPosted");
-        replyBackCount++;
-        logger.info({ mentionId: mention.id, ourReplyTweetId: result.replyTweetId }, "Reply-back posted ✓");
-      } else {
-        await db.insert(replyLogTable).values({
-          tweetId: mention.id,
-          tweetAuthor: mention.author,
-          tweetContent: mention.content.slice(0, 500),
-          replyContent: reply,
-          status: "failed",
-          errorMessage: "Reply-back failed",
-          source: "reply_back",
-        });
-        await incrementDailyStat("errorsCount");
-      }
+      // Queue for manual posting — do NOT auto-post
+      await db.insert(replyLogTable).values({
+        tweetId: mention.id,
+        tweetAuthor: mention.author,
+        tweetContent: mention.content.slice(0, 500),
+        replyContent: reply,
+        tweetUrl: mention.url ?? null,
+        status: "pending_manual",
+        source: "reply_back",
+      });
+      replyBackCount++;
 
       if (replyBackCount < Math.min(2, remaining) && engineStatus === "running") {
         await intraCycleDelay();

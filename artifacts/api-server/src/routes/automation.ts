@@ -254,6 +254,43 @@ router.get("/posts", async (req, res) => {
   }
 });
 
+router.post("/logs/:id/mark-posted", async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid log ID" });
+    return;
+  }
+  try {
+    const existing = await db.select().from(replyLogTable).where(eq(replyLogTable.id, id)).limit(1);
+    if (existing.length === 0) {
+      res.status(404).json({ error: "Log not found" });
+      return;
+    }
+    const updated = await db
+      .update(replyLogTable)
+      .set({ status: "posted", postedAt: new Date() })
+      .where(eq(replyLogTable.id, id))
+      .returning();
+
+    // Increment daily stat
+    const today = new Date().toISOString().split("T")[0];
+    const stats = await db.select().from(dailyStatsTable).where(eq(dailyStatsTable.date, today)).limit(1);
+    if (stats.length > 0) {
+      await db
+        .update(dailyStatsTable)
+        .set({ repliesPosted: (stats[0].repliesPosted || 0) + 1, updatedAt: new Date() })
+        .where(eq(dailyStatsTable.date, today));
+    } else {
+      await db.insert(dailyStatsTable).values({ date: today, repliesPosted: 1, tweetsScanned: 0, errorsCount: 0 });
+    }
+
+    res.json({ success: true, log: updated[0] });
+  } catch (err) {
+    req.log.error({ err }, "Error marking reply as posted");
+    res.status(500).json({ error: "Failed to update log" });
+  }
+});
+
 router.get("/product-profile", async (req, res) => {
   try {
     const profiles = await db.select().from(productProfileTable).limit(1);

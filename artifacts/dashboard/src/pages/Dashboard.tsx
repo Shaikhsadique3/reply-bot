@@ -1,16 +1,16 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { motion, AnimatePresence } from "framer-motion";
 import { format, parseISO } from "date-fns";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend
 } from "recharts";
 import {
   Play, Square, Settings2, RefreshCw, MessageSquare, Target, AlertTriangle, Activity,
-  Zap, ShieldCheck, Clock, TrendingUp, Pencil, CheckCircle2, XCircle, ChevronDown
+  Zap, ShieldCheck, Clock, TrendingUp, Pencil, CheckCircle2, XCircle, ChevronDown, ExternalLink, Copy, ClipboardCheck
 } from "lucide-react";
 
 import {
@@ -63,7 +63,28 @@ function StatusDot({ running }: { running: boolean }) {
 
 export default function Dashboard() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [showConfig, setShowConfig] = useState(false);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const handleOpenAndCopy = useCallback(async (id: number, tweetUrl: string | null | undefined, replyContent: string) => {
+    try {
+      await navigator.clipboard.writeText(replyContent);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 3000);
+    } catch {
+      toast({ title: "Could not copy", description: "Please copy the reply text manually.", variant: "destructive" });
+    }
+    if (tweetUrl) {
+      window.open(tweetUrl, "_blank", "noopener,noreferrer");
+    }
+    try {
+      await fetch(`/api/automation/logs/${id}/mark-posted`, { method: "POST" });
+      queryClient.invalidateQueries({ queryKey: ["getReplyLogs"] });
+    } catch {
+      // Non-fatal — user already has the reply copied
+    }
+  }, [queryClient, toast]);
 
   const { data: statusData, refetch: refetchStatus } = useGetAutomationStatus({
     query: { refetchInterval: 8000 }
@@ -449,35 +470,56 @@ export default function Dashboard() {
                     <p className="text-sm">No replies logged yet.</p>
                   </div>
                 ) : (
-                  logs.map((log) => (
-                    <div key={log.id} className="relative pl-4 border-l-2 border-border hover:border-primary/50 transition-colors pb-1">
-                      <div className="absolute w-2 h-2 rounded-full bg-primary -left-[5px] top-1.5" />
-                      <div className="flex justify-between items-start mb-1">
-                        <span className="text-xs font-semibold text-primary">@{log.tweetAuthor}</span>
-                        <div className="flex items-center gap-2">
-                          {log.status === 'posted' ? (
-                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Posted</Badge>
-                          ) : log.status === 'failed' ? (
-                            <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-4">Failed</Badge>
-                          ) : (
-                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4">Pending</Badge>
-                          )}
-                          <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
-                            <Clock className="w-2.5 h-2.5" />
-                            {log.createdAt ? format(parseISO(log.createdAt), 'HH:mm') : ''}
-                          </span>
+                  logs.map((log) => {
+                    const isPending = log.status === 'pending_manual';
+                    const wasCopied = copiedId === log.id;
+                    return (
+                      <div key={log.id} className={`relative pl-4 border-l-2 transition-colors pb-1 ${isPending ? 'border-amber-500/60 hover:border-amber-500' : 'border-border hover:border-primary/50'}`}>
+                        <div className={`absolute w-2 h-2 rounded-full -left-[5px] top-1.5 ${isPending ? 'bg-amber-500' : 'bg-primary'}`} />
+                        <div className="flex justify-between items-start mb-1">
+                          <span className="text-xs font-semibold text-primary">@{log.tweetAuthor}</span>
+                          <div className="flex items-center gap-2">
+                            {log.status === 'posted' ? (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Posted</Badge>
+                            ) : log.status === 'failed' ? (
+                              <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-4">Failed</Badge>
+                            ) : isPending ? (
+                              <Badge className="text-[10px] px-1.5 py-0 h-4 bg-amber-500/20 text-amber-400 border-amber-500/30">Ready to Post</Badge>
+                            ) : (
+                              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4">Pending</Badge>
+                            )}
+                            <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
+                              <Clock className="w-2.5 h-2.5" />
+                              {log.createdAt ? format(parseISO(log.createdAt), 'HH:mm') : ''}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <p className="text-xs text-muted-foreground italic mb-2 leading-relaxed">
-                        "{truncate(log.tweetContent, 80)}"
-                      </p>
-                      <div className="bg-secondary/50 rounded-md p-2.5 border border-border/50">
-                        <p className="text-xs text-foreground leading-relaxed">
-                          {truncate(log.replyContent, 100)}
+                        <p className="text-xs text-muted-foreground italic mb-2 leading-relaxed">
+                          "{truncate(log.tweetContent, 80)}"
                         </p>
+                        <div className={`rounded-md p-2.5 border ${isPending ? 'bg-amber-500/5 border-amber-500/20' : 'bg-secondary/50 border-border/50'}`}>
+                          <p className="text-xs text-foreground leading-relaxed whitespace-pre-wrap">
+                            {isPending ? log.replyContent : truncate(log.replyContent, 100)}
+                          </p>
+                        </div>
+                        {isPending && (
+                          <div className="mt-2 flex gap-2">
+                            <Button
+                              size="sm"
+                              className="h-7 text-[11px] gap-1.5 bg-amber-500 hover:bg-amber-600 text-white"
+                              onClick={() => handleOpenAndCopy(log.id, (log as any).tweetUrl, log.replyContent)}
+                            >
+                              {wasCopied ? (
+                                <><ClipboardCheck className="w-3 h-3" /> Copied! Open Tweet</>
+                              ) : (
+                                <><Copy className="w-3 h-3" /> Copy & Open Tweet<ExternalLink className="w-3 h-3" /></>
+                              )}
+                            </Button>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </TabsContent>
