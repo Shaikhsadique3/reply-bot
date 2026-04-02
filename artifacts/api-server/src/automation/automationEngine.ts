@@ -345,7 +345,7 @@ async function runOneCycle() {
         };
       }
     } catch { }
-    const reply = generateReplyWithContext(tweet, productCtx);
+    const reply = await generateReplyWithContext(tweet, productCtx);
     logger.info({ tweetId: tweet.id, author: tweet.author }, "Attempting reply");
 
     if (tweet.url && Math.random() < 0.4) {
@@ -399,7 +399,7 @@ async function checkViralAndPost(): Promise<void> {
   pendingViralTweets = pendingViralTweets.filter((t) => !viralTriggeredTweetIds.has(t.id));
   viralTriggeredTweetIds.add(trigger.id);
 
-  const content = generateViralPost(trigger.content);
+  const content = await generateViralPost(trigger.content);
   logger.info({ triggerId: trigger.id, replyCount: trigger.replyCount }, "Posting original tweet based on viral conversation");
 
   const jitterMs = Math.floor(Math.random() * 10 * 60 * 1000 + 5 * 60 * 1000);
@@ -490,7 +490,7 @@ async function checkReplyBacks(): Promise<void> {
         }
       } catch {}
 
-      const reply = generateConversationReply(mention.content, originalContext);
+      const reply = await generateConversationReply(mention.content, originalContext);
 
       logger.info(
         { mentionId: mention.id, author: mention.author, replyToTweetId: mention.replyToTweetId },
