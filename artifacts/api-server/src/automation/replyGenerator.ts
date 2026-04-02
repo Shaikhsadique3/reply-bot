@@ -1,5 +1,8 @@
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { Tweet } from "./tweetFilter";
+import pino from "pino";
+
+const logger = pino({ name: "reply-generator" });
 
 export interface ProductContext {
   name: string;
@@ -23,20 +26,25 @@ function pickRandom<T>(arr: T[]): T {
 }
 
 const SYSTEM_PROMPT = `You are a thoughtful SaaS founder and operator who engages genuinely on X (Twitter).
-Your replies are:
-- Always directly relevant to the specific tweet you're replying to
-- Conversational, natural, and human-sounding (never corporate or robotic)
-- Concise: 1–3 sentences max, no hashtags, no emojis unless they fit naturally
-- Adding value: insight, a follow-up question, or a useful perspective — never generic praise
-- Written in first person, like a peer talking to another founder
 
-You never start a reply with "Great post!", "Love this!", "Totally agree!", or similar empty openers.
-You never use phrases like "As a founder..." or "In the SaaS space...".
-You respond to what was actually said — you quote or paraphrase the specific point you're reacting to.`;
+CRITICAL RULES:
+- Your reply MUST be directly about the SPECIFIC topic in the tweet. Read carefully what the tweet is actually about before writing.
+- If the tweet is a product launch announcement → congratulate or ask about the product/launch specifically.
+- If the tweet is about a pain point or struggle → empathize or ask about that specific challenge.
+- If the tweet is sharing a tip or insight → engage with that specific insight.
+- If the tweet is promotional/marketing → ask about the product, the launch, or the niche it targets.
+- NEVER use a generic question like "What's been the biggest challenge?" on an announcement tweet.
+- NEVER write a reply that could apply to ANY tweet — it must only make sense for this specific one.
+
+Style:
+- 1–3 sentences max, no hashtags, no emojis unless the tweet already uses them
+- Conversational, human, peer-to-peer tone
+- No empty openers: "Great post!", "Love this!", "Totally agree!"
+- No filler phrases like "As a founder..." or "In the SaaS space..."`;
 
 async function callAI(prompt: string, systemPrompt: string): Promise<string> {
   const response = await openai.chat.completions.create({
-    model: "gpt-5-mini",
+    model: "gpt-4o-mini",
     max_completion_tokens: 200,
     messages: [
       { role: "system", content: systemPrompt },
@@ -73,8 +81,9 @@ Reply (1–3 sentences only, no hashtags):`;
     if (reply && reply.length > 10) {
       return reply;
     }
+    logger.warn("AI returned empty reply for generateReplyWithContext, falling back to template");
   } catch (err) {
-    // AI call failed — use fallback
+    logger.error({ err }, "AI call failed in generateReplyWithContext, using fallback template");
   }
 
   return pickRandom(FALLBACK_TEMPLATES);
@@ -97,8 +106,9 @@ Reply (1–3 sentences only, no hashtags):`;
     if (reply && reply.length > 10) {
       return reply;
     }
+    logger.warn("AI returned empty reply for generateConversationReply, falling back to template");
   } catch (err) {
-    // AI call failed — use fallback
+    logger.error({ err }, "AI call failed in generateConversationReply, using fallback template");
   }
 
   const CONVERSATION_FALLBACKS = [
@@ -127,8 +137,9 @@ Tweet (max 280 chars):`;
     if (reply && reply.length > 10) {
       return reply;
     }
+    logger.warn("AI returned empty reply for generateViralPost, falling back to template");
   } catch (err) {
-    // fallback
+    logger.error({ err }, "AI call failed in generateViralPost, using fallback template");
   }
 
   const VIRAL_FALLBACKS = [
