@@ -1,10 +1,11 @@
 import { useState, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
-import { MessageSquareReply, User, CheckCircle2, XCircle, RefreshCw, MessagesSquare, Copy, ExternalLink, ClipboardCheck, Clock } from "lucide-react";
+import { MessageSquareReply, User, CheckCircle2, XCircle, RefreshCw, MessagesSquare, Copy, ExternalLink, Clock } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 
 type ConversationEntry = {
@@ -53,12 +54,14 @@ export default function Conversations() {
   const { data, isLoading, refetch, isFetching } = useGetConversations();
   const conversations = data?.conversations ?? [];
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [awaitingUrlId, setAwaitingUrlId] = useState<number | null>(null);
+  const [postedUrlInput, setPostedUrlInput] = useState("");
+  const [savingUrlId, setSavingUrlId] = useState<number | null>(null);
 
   const handleOpenAndCopy = useCallback(async (id: number, tweetUrl: string | null | undefined, replyContent: string) => {
     try {
       await navigator.clipboard.writeText(replyContent);
       setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 3000);
     } catch {
       toast({ title: "Could not copy", description: "Please copy the reply text manually.", variant: "destructive" });
     }
@@ -71,7 +74,35 @@ export default function Conversations() {
     } catch {
       // Non-fatal
     }
+    setAwaitingUrlId(id);
+    setPostedUrlInput("");
   }, [queryClient, toast]);
+
+  const handleSavePostedUrl = useCallback(async (id: number) => {
+    const url = postedUrlInput.trim();
+    if (!url) { setAwaitingUrlId(null); return; }
+    setSavingUrlId(id);
+    try {
+      const res = await fetch(`/api/automation/logs/${id}/record-reply-url`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tweetUrl: url }),
+      });
+      if (res.ok) {
+        toast({ title: "Reply tracking enabled", description: "If someone replies to this tweet, it will appear here." });
+        setAwaitingUrlId(null);
+        setPostedUrlInput("");
+        queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      } else {
+        const err = await res.json();
+        toast({ title: "Invalid URL", description: err.error || "Please paste a valid X tweet URL.", variant: "destructive" });
+      }
+    } catch {
+      toast({ title: "Error", description: "Failed to save URL.", variant: "destructive" });
+    } finally {
+      setSavingUrlId(null);
+    }
+  }, [postedUrlInput, queryClient, toast]);
 
   const pendingCount = conversations.filter((c) => c.status === "pending_manual").length;
   const postedCount = conversations.filter((c) => c.status === "posted").length;
@@ -158,7 +189,6 @@ export default function Conversations() {
 
         {conversations.map((conv) => {
           const isPending = conv.status === "pending_manual";
-          const wasCopied = copiedId === conv.id;
           return (
             <Card
               key={conv.id}
@@ -215,19 +245,48 @@ export default function Conversations() {
                 </div>
 
                 {/* Manual post button */}
-                {isPending && (
+                {isPending && awaitingUrlId !== conv.id && (
                   <div className="flex gap-2">
                     <Button
                       size="sm"
                       className="h-8 text-xs gap-1.5 bg-amber-500 hover:bg-amber-600 text-white"
                       onClick={() => handleOpenAndCopy(conv.id, conv.tweetUrl, conv.replyContent)}
                     >
-                      {wasCopied ? (
-                        <><ClipboardCheck className="w-3.5 h-3.5" /> Copied! Open Tweet</>
-                      ) : (
-                        <><Copy className="w-3.5 h-3.5" /> Copy & Open Tweet <ExternalLink className="w-3.5 h-3.5" /></>
-                      )}
+                      <Copy className="w-3.5 h-3.5" /> Copy & Open Tweet <ExternalLink className="w-3.5 h-3.5" />
                     </Button>
+                  </div>
+                )}
+                {awaitingUrlId === conv.id && (
+                  <div className="space-y-1.5 p-2.5 rounded-md bg-secondary/40 border border-border/60">
+                    <p className="text-[11px] text-muted-foreground">
+                      After posting, paste your tweet URL to track further replies:
+                    </p>
+                    <div className="flex gap-2">
+                      <Input
+                        className="h-7 text-xs flex-1"
+                        placeholder="https://x.com/yourname/status/123..."
+                        value={postedUrlInput}
+                        onChange={(e) => setPostedUrlInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") handleSavePostedUrl(conv.id); }}
+                        autoFocus
+                      />
+                      <Button
+                        size="sm"
+                        className="h-7 text-[11px] px-3"
+                        onClick={() => handleSavePostedUrl(conv.id)}
+                        disabled={savingUrlId === conv.id}
+                      >
+                        {savingUrlId === conv.id ? "Saving..." : "Save"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[11px] px-2 text-muted-foreground"
+                        onClick={() => { setAwaitingUrlId(null); setPostedUrlInput(""); }}
+                      >
+                        Skip
+                      </Button>
+                    </div>
                   </div>
                 )}
 

@@ -4,7 +4,7 @@ import { automationConfigTable, replyLogTable, dailyStatsTable, xSessionTable, o
 import { eq, desc } from "drizzle-orm";
 import { saveCredentials, saveTokenManually, saveXProfile } from "../automation/sessionManager";
 import { loginToX, closeBrowser } from "../automation/browserAutomation";
-import { startEngine, stopEngine, getEngineStatus } from "../automation/automationEngine";
+import { startEngine, stopEngine, getEngineStatus, registerOurReplyTweetId } from "../automation/automationEngine";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -288,6 +288,44 @@ router.post("/logs/:id/mark-posted", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Error marking reply as posted");
     res.status(500).json({ error: "Failed to update log" });
+  }
+});
+
+router.post("/logs/:id/record-reply-url", async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid log ID" });
+    return;
+  }
+
+  const schema = z.object({ tweetUrl: z.string().url() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid tweet URL" });
+    return;
+  }
+
+  const match = parsed.data.tweetUrl.match(/\/status\/(\d+)/);
+  if (!match) {
+    res.status(400).json({ error: "Could not extract tweet ID from URL. Make sure it's a valid X/Twitter tweet URL." });
+    return;
+  }
+  const tweetId = match[1];
+
+  try {
+    const updated = await db
+      .update(replyLogTable)
+      .set({ ourReplyTweetId: tweetId })
+      .where(eq(replyLogTable.id, id))
+      .returning();
+
+    registerOurReplyTweetId(tweetId);
+
+    req.log.info({ logId: id, tweetId }, "Recorded our reply tweet ID for reply-back tracking");
+    res.json({ success: true, tweetId, log: updated[0] });
+  } catch (err) {
+    req.log.error({ err }, "Error recording reply tweet URL");
+    res.status(500).json({ error: "Failed to record tweet URL" });
   }
 });
 

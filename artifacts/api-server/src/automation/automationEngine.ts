@@ -618,3 +618,11 @@ export function getEngineStatus(): { status: EngineStatus; pendingViralCount: nu
     originalPostsTodayCount,
   };
 }
+
+export function registerOurReplyTweetId(tweetId: string): void {
+  ourReplyTweetIds.add(tweetId);
+  if (ourReplyTweetIds.size > 5000) {
+    const arr = Array.from(ourReplyTweetIds);
+    ourReplyTweetIds = new Set(arr.slice(-2000));
+  }
+}

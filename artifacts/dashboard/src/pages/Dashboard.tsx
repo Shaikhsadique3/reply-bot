@@ -10,7 +10,7 @@ import {
 } from "recharts";
 import {
   Play, Square, Settings2, RefreshCw, MessageSquare, Target, AlertTriangle, Activity,
-  Zap, ShieldCheck, Clock, TrendingUp, Pencil, CheckCircle2, XCircle, ChevronDown, ExternalLink, Copy, ClipboardCheck
+  Zap, ShieldCheck, Clock, TrendingUp, Pencil, CheckCircle2, XCircle, ChevronDown, ExternalLink, Copy
 } from "lucide-react";
 
 import {
@@ -66,12 +66,14 @@ export default function Dashboard() {
   const queryClient = useQueryClient();
   const [showConfig, setShowConfig] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [awaitingUrlId, setAwaitingUrlId] = useState<number | null>(null);
+  const [postedUrlInput, setPostedUrlInput] = useState("");
+  const [savingUrlId, setSavingUrlId] = useState<number | null>(null);
 
   const handleOpenAndCopy = useCallback(async (id: number, tweetUrl: string | null | undefined, replyContent: string) => {
     try {
       await navigator.clipboard.writeText(replyContent);
       setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 3000);
     } catch {
       toast({ title: "Could not copy", description: "Please copy the reply text manually.", variant: "destructive" });
     }
@@ -84,7 +86,35 @@ export default function Dashboard() {
     } catch {
       // Non-fatal — user already has the reply copied
     }
+    setAwaitingUrlId(id);
+    setPostedUrlInput("");
   }, [queryClient, toast]);
+
+  const handleSavePostedUrl = useCallback(async (id: number) => {
+    const url = postedUrlInput.trim();
+    if (!url) { setAwaitingUrlId(null); return; }
+    setSavingUrlId(id);
+    try {
+      const res = await fetch(`/api/automation/logs/${id}/record-reply-url`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tweetUrl: url }),
+      });
+      if (res.ok) {
+        toast({ title: "Reply tracking enabled", description: "If someone replies to your tweet, it will appear in Conversations." });
+        setAwaitingUrlId(null);
+        setPostedUrlInput("");
+        queryClient.invalidateQueries({ queryKey: ["getReplyLogs"] });
+      } else {
+        const err = await res.json();
+        toast({ title: "Invalid URL", description: err.error || "Please paste a valid X tweet URL.", variant: "destructive" });
+      }
+    } catch {
+      toast({ title: "Error", description: "Failed to save URL.", variant: "destructive" });
+    } finally {
+      setSavingUrlId(null);
+    }
+  }, [postedUrlInput, queryClient, toast]);
 
   const { data: statusData, refetch: refetchStatus } = useGetAutomationStatus({
     query: { refetchInterval: 8000 }
@@ -472,7 +502,6 @@ export default function Dashboard() {
                 ) : (
                   logs.map((log) => {
                     const isPending = log.status === 'pending_manual';
-                    const wasCopied = copiedId === log.id;
                     return (
                       <div key={log.id} className={`relative pl-4 border-l-2 transition-colors pb-1 ${isPending ? 'border-amber-500/60 hover:border-amber-500' : 'border-border hover:border-primary/50'}`}>
                         <div className={`absolute w-2 h-2 rounded-full -left-[5px] top-1.5 ${isPending ? 'bg-amber-500' : 'bg-primary'}`} />
@@ -502,20 +531,54 @@ export default function Dashboard() {
                             {isPending ? log.replyContent : truncate(log.replyContent, 100)}
                           </p>
                         </div>
-                        {isPending && (
+                        {isPending && awaitingUrlId !== log.id && (
                           <div className="mt-2 flex gap-2">
                             <Button
                               size="sm"
                               className="h-7 text-[11px] gap-1.5 bg-amber-500 hover:bg-amber-600 text-white"
                               onClick={() => handleOpenAndCopy(log.id, (log as any).tweetUrl, log.replyContent)}
                             >
-                              {wasCopied ? (
-                                <><ClipboardCheck className="w-3 h-3" /> Copied! Open Tweet</>
-                              ) : (
-                                <><Copy className="w-3 h-3" /> Copy & Open Tweet<ExternalLink className="w-3 h-3" /></>
-                              )}
+                              <Copy className="w-3 h-3" /> Copy & Open Tweet <ExternalLink className="w-3 h-3" />
                             </Button>
                           </div>
+                        )}
+                        {awaitingUrlId === log.id && (
+                          <div className="mt-2 space-y-1.5 p-2.5 rounded-md bg-secondary/40 border border-border/60">
+                            <p className="text-[11px] text-muted-foreground">
+                              After posting, paste your tweet URL below to track replies in Conversations:
+                            </p>
+                            <div className="flex gap-2">
+                              <Input
+                                className="h-7 text-xs flex-1"
+                                placeholder="https://x.com/yourname/status/123..."
+                                value={postedUrlInput}
+                                onChange={(e) => setPostedUrlInput(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") handleSavePostedUrl(log.id); }}
+                                autoFocus
+                              />
+                              <Button
+                                size="sm"
+                                className="h-7 text-[11px] px-3"
+                                onClick={() => handleSavePostedUrl(log.id)}
+                                disabled={savingUrlId === log.id}
+                              >
+                                {savingUrlId === log.id ? "Saving..." : "Save"}
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-[11px] px-2 text-muted-foreground"
+                                onClick={() => { setAwaitingUrlId(null); setPostedUrlInput(""); }}
+                              >
+                                Skip
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                        {!isPending && (log as any).ourReplyTweetId && (
+                          <p className="text-[10px] text-green-400/70 mt-1 flex items-center gap-1">
+                            <CheckCircle2 className="w-2.5 h-2.5" /> Reply tracking active
+                          </p>
                         )}
                       </div>
                     );
