@@ -33,6 +33,8 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { truncate } from "@/lib/utils";
 
+const VIRAL_REPLY_THRESHOLD = 20;
+
 const configSchema = z.object({
   dailyReplyLimit: z.coerce.number().min(1).max(100),
   minDelayMinutes: z.coerce.number().min(1).max(120),
@@ -637,5 +639,3 @@ export default function Dashboard() {
     </motion.div>
   );
 }
-
-const VIRAL_REPLY_THRESHOLD = 20;
