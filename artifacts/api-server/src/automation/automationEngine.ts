@@ -454,21 +454,15 @@ async function checkReplyBacks(): Promise<void> {
     let replyBackCount = 0;
 
     for (const mention of mentions) {
-      if (replyBackCount >= Math.min(2, remaining)) break;
+      if (replyBackCount >= Math.min(3, remaining)) break;
       if (engineStatus !== "running") break;
 
+      // Skip already processed mentions
       if (notificationRepliedIds.has(mention.id)) continue;
       if (repliedTweetIds.has(mention.id)) continue;
 
-      // Core filter: only reply if this mention is a direct reply to one of OUR tweets
-      const isReplyToOurTweet = mention.replyToTweetId && ourReplyTweetIds.has(mention.replyToTweetId);
-      if (!isReplyToOurTweet) {
-        logger.debug(
-          { mentionId: mention.id, replyToTweetId: mention.replyToTweetId },
-          "Skipping mention — not a reply to our tweet"
-        );
-        continue;
-      }
+      // Skip empty or very short mentions (noise)
+      if (!mention.content || mention.content.trim().length < 8) continue;
 
       // Skip if mention author is still on cooldown
       if (isAuthorOnCooldown(mention.author)) {
@@ -476,25 +470,29 @@ async function checkReplyBacks(): Promise<void> {
         continue;
       }
 
-      // Look up context: find the exact reply log row whose ourReplyTweetId matches
+      // Try to find conversation context if this is a reply to a tracked tweet
       let originalContext: string | undefined;
-      try {
-        const originalLog = await db
-          .select({ tweetContent: replyLogTable.tweetContent, replyContent: replyLogTable.replyContent })
-          .from(replyLogTable)
-          .where(eq(replyLogTable.ourReplyTweetId, mention.replyToTweetId!))
-          .orderBy(desc(replyLogTable.createdAt))
-          .limit(1);
-        if (originalLog.length > 0) {
-          originalContext = `Original tweet: ${originalLog[0].tweetContent}\nOur reply: ${originalLog[0].replyContent}`;
+      if (mention.replyToTweetId) {
+        if (ourReplyTweetIds.has(mention.replyToTweetId)) {
+          try {
+            const originalLog = await db
+              .select({ tweetContent: replyLogTable.tweetContent, replyContent: replyLogTable.replyContent })
+              .from(replyLogTable)
+              .where(eq(replyLogTable.ourReplyTweetId, mention.replyToTweetId))
+              .orderBy(desc(replyLogTable.createdAt))
+              .limit(1);
+            if (originalLog.length > 0) {
+              originalContext = `Original tweet: ${originalLog[0].tweetContent}\nOur reply: ${originalLog[0].replyContent}`;
+            }
+          } catch {}
         }
-      } catch {}
+      }
 
       const reply = await generateConversationReply(mention.content, originalContext);
 
       logger.info(
-        { mentionId: mention.id, author: mention.author, replyToTweetId: mention.replyToTweetId },
-        "Reply-back generated and queued for manual posting"
+        { mentionId: mention.id, author: mention.author, hasContext: !!originalContext },
+        "Mention queued for manual reply"
       );
 
       notificationRepliedIds.add(mention.id);
@@ -513,7 +511,7 @@ async function checkReplyBacks(): Promise<void> {
       });
       replyBackCount++;
 
-      if (replyBackCount < Math.min(2, remaining) && engineStatus === "running") {
+      if (replyBackCount < Math.min(3, remaining) && engineStatus === "running") {
         await intraCycleDelay();
       }
     }
