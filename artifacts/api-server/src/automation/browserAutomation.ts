@@ -74,6 +74,12 @@ export async function getBrowser(): Promise<Browser> {
         "--disable-software-rasterizer",
         "--disable-blink-features=AutomationControlled",
         "--window-size=1280,900",
+        "--no-zygote",
+        "--no-first-run",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--mute-audio",
       ],
     });
     logger.info("Browser launched");
@@ -81,7 +87,21 @@ export async function getBrowser(): Promise<Browser> {
   return browser;
 }
 
+export async function resetBrowserState(): Promise<void> {
+  try { await browserContext?.close(); } catch {}
+  try { await browser?.close(); } catch {}
+  browserContext = null;
+  browser = null;
+  logger.info("Browser state reset (crash recovery)");
+}
+
 export async function getContext(): Promise<BrowserContext> {
+  // If browser has disconnected (crashed), reset both browser and context
+  if (browser && !browser.isConnected()) {
+    logger.warn("Browser disconnected — resetting for crash recovery");
+    await resetBrowserState();
+  }
+
   if (!browserContext) {
     const b = await getBrowser();
     browserContext = await b.newContext({
@@ -93,8 +113,14 @@ export async function getContext(): Promise<BrowserContext> {
         "Accept-Language": "en-US,en;q=0.9",
       },
     });
-    // Inject stealth script on every new page to hide automation signals
     await browserContext.addInitScript(STEALTH_SCRIPT);
+
+    // Re-load saved session cookies into the fresh context
+    const cookies = await getSavedCookies();
+    if (cookies.length > 0) {
+      await browserContext.addCookies(cookies);
+      logger.info({ count: cookies.length }, "Re-loaded session cookies into new browser context");
+    }
   }
   return browserContext;
 }

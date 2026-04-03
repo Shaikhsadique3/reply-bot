@@ -2,7 +2,7 @@ import { db } from "@workspace/db";
 import { automationConfigTable, replyLogTable, dailyStatsTable, originalPostsTable, productProfileTable } from "@workspace/db/schema";
 import { eq, desc, gte } from "drizzle-orm";
 import { logger } from "../lib/logger";
-import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, postTweet, likeTweet, scrapeNotifications } from "./browserAutomation";
+import { ensureLoggedIn, searchTweets, scrapeHomeFeed, scrapeHashtag, postReply, postTweet, likeTweet, scrapeNotifications, resetBrowserState } from "./browserAutomation";
 import { filterAndRankTweets, estimateTweetAgeHours, Tweet } from "./tweetFilter";
 import { generateReplyWithContext, generateConversationReply, generateViralPost, ProductContext } from "./replyGenerator";
 
@@ -529,14 +529,31 @@ async function checkReplyBacks(): Promise<void> {
   }
 }
 
+function isBrowserCrash(err: unknown): boolean {
+  const msg = (err as any)?.message ?? "";
+  return (
+    msg.includes("TargetClosedError") ||
+    msg.includes("Target page, context or browser has been closed") ||
+    msg.includes("browserContext.newPage") ||
+    msg.includes("browser has been closed") ||
+    msg.includes("Target closed")
+  );
+}
+
 async function engineLoop() {
   if (engineStatus !== "running") return;
 
   try {
     await runOneCycle();
   } catch (err) {
-    logger.error({ err }, "Engine cycle error");
-    await incrementDailyStat("errorsCount");
+    if (isBrowserCrash(err)) {
+      logger.warn({ err }, "Browser crash detected in engine cycle — resetting browser and continuing");
+      await resetBrowserState();
+      await new Promise((r) => setTimeout(r, 15000)); // 15s breather before retry
+    } else {
+      logger.error({ err }, "Engine cycle error");
+      await incrementDailyStat("errorsCount");
+    }
   }
 
   if (engineStatus !== "running") return;
@@ -544,7 +561,12 @@ async function engineLoop() {
   try {
     await checkReplyBacks();
   } catch (err) {
-    logger.error({ err }, "Reply-back check error");
+    if (isBrowserCrash(err)) {
+      logger.warn("Browser crash in reply-back check — resetting");
+      await resetBrowserState();
+    } else {
+      logger.error({ err }, "Reply-back check error");
+    }
   }
 
   if (engineStatus !== "running") return;
@@ -552,7 +574,12 @@ async function engineLoop() {
   try {
     await checkViralAndPost();
   } catch (err) {
-    logger.error({ err }, "Viral post check error");
+    if (isBrowserCrash(err)) {
+      logger.warn("Browser crash in viral post check — resetting");
+      await resetBrowserState();
+    } else {
+      logger.error({ err }, "Viral post check error");
+    }
   }
 
   if (engineStatus !== "running") return;
