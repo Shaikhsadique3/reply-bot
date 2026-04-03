@@ -23,8 +23,11 @@ export const automationConfigTable = pgTable("automation_config", {
   maxDelayMinutes: integer("max_delay_minutes").default(25),
   activeHoursStart: integer("active_hours_start").default(0),
   activeHoursEnd: integer("active_hours_end").default(23),
+  activeDays: jsonb("active_days").default([0, 1, 2, 3, 4, 5, 6]),
   isRunning: boolean("is_running").default(false),
   searchQueries: jsonb("search_queries").default(["SaaS churn", "onboarding problem", "startup founder", "metrics drop", "user retention"]),
+  telegramBotToken: text("telegram_bot_token"),
+  telegramChatId: text("telegram_chat_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
